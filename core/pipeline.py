@@ -28,6 +28,7 @@ from utils.exceptions import (
     TranslationError,
 )
 from utils.logging import log_message
+from utils.numbered_list import is_internal_placeholder
 from utils.path_list import resolve_source_path, write_failed_paths
 
 from .image.cleaning import clean_speech_bubbles, retry_cleaning_with_otsu
@@ -58,6 +59,53 @@ from .text.text_renderer import render_text_skia
 
 if TYPE_CHECKING:
     from ui.cancellation import CancellationManager
+
+
+# Sentinels the app produces for itself. They must never be painted onto a
+# page. `is_internal_placeholder` is the provider-agnostic gate; these two
+# literals are kept for readability and backwards compatibility.
+INVALID_TRANSLATION_VALUES = frozenset(
+    {"[OCR FAILED]", "[Empty response / no content]"}
+)
+
+
+def _is_unrenderable_translation(
+    text: Optional[str], provider_tag: Optional[str] = None
+) -> bool:
+    """True when `text` must not be drawn onto the page.
+
+    The previous guard compared against the literal prefix
+    ``f"[{provider}:"``. That silently failed for the decorated provider
+    labels the two-step flow uses (``"OpenAI-Compatible-Translate"`` and
+    ``"...-OCR"``), so an internal marker such as
+    ``[OpenAI-Compatible-Translate: Missing item 3]`` escaped the filter and
+    was rendered inside a speech bubble. Detection is now keyword based and
+    provider agnostic; the legacy prefix check is kept as a belt-and-braces
+    extra.
+    """
+    if not text or not str(text).strip():
+        return True
+    value = str(text).strip()
+    if value in INVALID_TRANSLATION_VALUES:
+        return True
+    if is_internal_placeholder(value):
+        return True
+    if value.startswith("API Error") or value.startswith("[Translation Error"):
+        return True
+    if provider_tag and value.startswith(provider_tag):
+        return True
+    return False
+
+
+def _valid_translations(
+    translated_texts: List[str], provider_tag: Optional[str] = None
+) -> List[str]:
+    """Subset of `translated_texts` that is safe to render."""
+    return [
+        t
+        for t in translated_texts
+        if not _is_unrenderable_translation(t, provider_tag)
+    ]
 
 
 ENABLE_COMPONENT_ORDER_DEBUG = False
@@ -1270,6 +1318,20 @@ def translate_and_render(
                     for bubble in sorted_bubble_data
                     if "image_b64" in bubble and "mime_type" in bubble
                 ]
+                # Fail fast if the crop list ever desynchronises from the
+                # sorted element list: translation index i is mapped onto
+                # element i, so a length mismatch would silently shift every
+                # translation into the wrong bubble.
+                if len(bubble_images_b64) != len(sorted_bubble_data):
+                    log_message(
+                        f"Crop/element count mismatch "
+                        f"({len(bubble_images_b64)} crops vs "
+                        f"{len(sorted_bubble_data)} elements). Translation "
+                        f"indices would be misaligned; skipping translation "
+                        f"for this page.",
+                        always_print=True,
+                    )
+
                 translated_texts = []
                 current_ocr_texts: List[str] = []
                 _provider_tag = f"[{config.translation.provider}:"
@@ -1443,19 +1505,9 @@ def translate_and_render(
                                     for _ in sorted_bubble_data
                                 ]
 
-                        valid_translations = [
-                            t
-                            for t in translated_texts
-                            if t
-                            and not t.startswith("[Translation Error")
-                            and not t.startswith("API Error")
-                            and not t.startswith(_provider_tag)
-                            and t.strip()
-                            not in {
-                                "[OCR FAILED]",
-                                "[Empty response / no content]",
-                            }
-                        ]
+                        valid_translations = _valid_translations(
+                            translated_texts, _provider_tag
+                        )
 
                         if bubble_images_b64 and not valid_translations:
                             raise TranslationError("All bubbles failed.")
@@ -1494,19 +1546,9 @@ def translate_and_render(
                                 for _ in sorted_bubble_data
                             ]
 
-                        valid_translations = [
-                            t
-                            for t in translated_texts
-                            if t
-                            and not t.startswith("[Translation Error")
-                            and not t.startswith("API Error")
-                            and not t.startswith(_provider_tag)
-                            and t.strip()
-                            not in {
-                                "[OCR FAILED]",
-                                "[Empty response / no content]",
-                            }
-                        ]
+                        valid_translations = _valid_translations(
+                            translated_texts, _provider_tag
+                        )
 
                         if bubble_images_b64 and not valid_translations:
                             raise TranslationError("All bubbles failed.")
@@ -1539,24 +1581,13 @@ def translate_and_render(
                 }
                 log_message("Rendering translations...", verbose=verbose)
                 if len(translated_texts) == len(sorted_bubble_data):
-                    invalid_translation_values = {
-                        "[OCR FAILED]",
-                        "[Empty response / no content]",
-                    }
                     for i, bubble in enumerate(sorted_bubble_data):
                         bubble["translation"] = translated_texts[i]
                         bbox = bubble["bbox"]
                         text = bubble.get("translation", "")
                         is_outside_text = bubble.get("is_outside_text", False)
 
-                        if (
-                            not text
-                            or text.startswith("API Error")
-                            or text.startswith("[Translation Error]")
-                            or text.startswith("[Translation Error:")
-                            or text.startswith(_provider_tag)
-                            or text.strip() in invalid_translation_values
-                        ):
+                        if _is_unrenderable_translation(text, _provider_tag):
                             entry_type = "outside text" if is_outside_text else "bubble"
                             log_message(
                                 f"Skipping {entry_type} {bbox} - invalid translation",
@@ -1568,7 +1599,7 @@ def translate_and_render(
                             ocr_text = (bubble.get("ocr_text") or "").strip()
                             if (
                                 ocr_text
-                                and ocr_text not in invalid_translation_values
+                                and ocr_text not in INVALID_TRANSLATION_VALUES
                                 and ocr_text == text.strip()
                                 and "original_crop_pil" in bubble
                             ):
@@ -2693,18 +2724,4 @@ def batch_translate_images(
             always_print=True,
         )
     if results["error_count"] > 0:
-        log_message(f"Failed: {results['error_count']} images", always_print=True)
-        for filename, error_msg in results["errors"].items():
-            log_message(f"  - {filename}: {error_msg}", always_print=True)
-
-    failed_paths = results.get("failed_image_paths") or []
-    if failed_paths:
-        failed_file = write_failed_paths(output_dir, failed_paths)
-        if failed_file:
-            results["failed_paths_file"] = str(failed_file)
-            log_message(
-                f"Failed image paths saved to: {failed_file}",
-                always_print=True,
-            )
-
-    return results
+        log_message(f"Failed: {results['error_
