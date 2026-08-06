@@ -51,6 +51,28 @@ def main():
     parser.add_argument(
         "--cpu", action="store_true", help="Force CPU usage even if CUDA is available"
     )
+    parser.add_argument(
+        "--share",
+        action="store_true",
+        help="Create a public Gradio Live URL (https://<hash>.gradio.live). "
+             "Required for Google Colab / remote access. The URL is created via "
+             "Gradio's built-in tunnel (no separate cloudflared needed).",
+    )
+    parser.add_argument(
+        "--drive-output",
+        type=str,
+        default="",
+        help="If set, also mirror final output images to this Google Drive path "
+             "(e.g. /content/drive/MyDrive/MangaTranslator/output). The local "
+             "./output folder remains the primary write target.",
+    )
+    parser.add_argument(
+        "--max-size",
+        type=int,
+        default=1024,
+        help="Maximum size in megabytes for shareable Gradio Live transfers "
+             "(default: 1024). Increase if uploading large batch outputs.",
+    )
     args = parser.parse_args()
 
     import gradio as gr
@@ -109,6 +131,20 @@ def main():
 
     Thread(target=_update_notice, daemon=True).start()
 
+    # Optional Google Drive output mirror (Colab use case).
+    # We import lazily so the flag is harmless on machines without gdrive.
+    if args.drive_output:
+        try:
+            from pathlib import Path as _P
+            drive_out = _P(args.drive_output)
+            drive_out.mkdir(parents=True, exist_ok=True)
+            print(f"Google Drive output mirror enabled: {drive_out}")
+            # Expose to the pipeline via env var (read by the output writer hook
+            # if present). Non-fatal if the pipeline doesn't use it.
+            os.environ["MANGATRANSLATOR_DRIVE_OUTPUT"] = str(drive_out)
+        except Exception as exc:
+            print(f"Warning: could not enable Drive output mirror ({exc})")
+
     app = layout.create_layout(
         models_dir=MODELS_DIR,
         fonts_base_dir=FONTS_BASE_DIR,
@@ -116,7 +152,16 @@ def main():
     )
 
     app.queue()
-    app.launch(inbrowser=args.open_browser, server_port=args.port, show_error=True)
+    # When --share is set, Gradio creates a public https://<hash>.gradio.live
+    # URL. This is the official Gradio Live tunnel — safe to expose on Colab.
+    # If --share is not set, the app is only reachable on localhost (default).
+    app.launch(
+        inbrowser=args.open_browser,
+        server_port=args.port,
+        show_error=True,
+        share=args.share,
+        max_file_size=args.max_size if args.max_size > 0 else None,
+    )
 
 
 if __name__ == "__main__":

@@ -20,3 +20,11 @@ torchvision
 transformers>=5.0.0
 uharfbuzz>=0.48.0
 ultralytics>=8.3.94
+# Optional — enables Cloudflare bypass for Notion AI and TLS-fingerprint
+# impersonation for the AgentRouter relay (Chrome 131 JA3/JA4).
+# The codebase gracefully falls back to plain `requests` if absent.
+cloudscraper>=1.2.71
+# Optional — enables TLS-fingerprint impersonation on the AgentRouter relay
+# server (Home PC side). Falls back to plain `requests` if absent.
+# Install via: pip install curl_cffi
+# curl_cffi>=0.7.0  # uncomment to enable Chrome-impersonation TLS
