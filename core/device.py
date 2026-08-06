@@ -1,7 +1,67 @@
 import gc
-from typing import Optional
+from typing import Optional, Tuple
 
 import torch
+
+# T4 / Turing compatibility helpers (lazy import to avoid circular deps).
+# We inline the tiny detection logic here so callers don't pay an import
+# cost when they only need get_best_device / get_best_dtype.
+
+
+def _get_compute_capability(device: Optional[torch.device] = None) -> Optional[Tuple[int, int]]:
+    """Return CUDA compute capability (major, minor) or None.
+
+    T4 is (7, 5). Ampere is (8, x). Hopper is (9, x). Blackwell is (10, x).
+    """
+    try:
+        if not torch.cuda.is_available():
+            return None
+        idx = 0
+        if device is not None and getattr(device, "index", None) is not None:
+            idx = int(device.index)
+        return torch.cuda.get_device_capability(idx)
+    except Exception:
+        return None
+
+
+def _is_turing_gpu(device: Optional[torch.device] = None) -> bool:
+    """Turing architecture = compute capability 7.x (T4, RTX 20-series, GTX 16-series).
+
+    Turing lacks native bf16 (emulated via PTX, ~2-4× slower than fp16) and
+    lacks flash-attention-2 support (requires sm_80+).
+    """
+    cap = _get_compute_capability(device)
+    return cap is not None and cap[0] == 7
+
+
+def get_compute_capability(device: Optional[torch.device] = None) -> Optional[Tuple[int, int]]:
+    """Public accessor for the CUDA compute capability. Re-exports the internal helper."""
+    return _get_compute_capability(device)
+
+
+def is_turing_gpu(device: Optional[torch.device] = None) -> bool:
+    """Public accessor for the Turing architecture check."""
+    return _is_turing_gpu(device)
+
+
+def is_t4_gpu(device: Optional[torch.device] = None) -> bool:
+    """Return True if the device is specifically an NVIDIA Tesla T4 (sm_75 + name match).
+
+    Used by the Colab scope to enforce fp16 + sdpa attention.
+    """
+    if not _is_turing_gpu(device):
+        return False
+    cap = _get_compute_capability(device)
+    if cap is None or cap != (7, 5):
+        return False
+    try:
+        idx = 0
+        if device is not None and getattr(device, "index", None) is not None:
+            idx = int(device.index)
+        name = torch.cuda.get_device_name(idx).lower()
+        return "t4" in name and "rtx" not in name
+    except Exception:
+        return False
 
 
 def get_best_device() -> torch.device:
@@ -39,7 +99,9 @@ def get_best_dtype(device: Optional[torch.device] = None) -> torch.dtype:
 
     Returns:
         torch.dtype: The optimal dtype for the device.
-            - CUDA: bfloat16 if supported, else float16
+            - CUDA (Turing / T4): float16 — bf16 is emulated on Turing and
+              ~2-4× slower than fp16. This is the Colab-T4 path.
+            - CUDA (Ampere+): bfloat16 if supported, else float16
             - XPU: bfloat16 if supported, else float16
             - MPS: float16
             - CPU: float32
@@ -55,6 +117,10 @@ def get_best_dtype(device: Optional[torch.device] = None) -> torch.dtype:
     device_type = device.type
 
     if device_type == "cuda":
+        # T4 / Turing: bf16 is emulated (PTX) and slow. Force fp16.
+        # See core/t4_compat.py for the full rationale.
+        if _is_turing_gpu(device):
+            return torch.float16
         if torch.cuda.is_bf16_supported():
             return torch.bfloat16
         return torch.float16

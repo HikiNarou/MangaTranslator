@@ -18,6 +18,14 @@ _PROVIDER_SAMPLING_DEFAULTS: Dict[str, Dict[str, float | int]] = {
     "Xiaomi MiMo": {"temperature": 0.1, "top_p": 1.0, "top_k": 0},
     "OpenRouter": {"temperature": 0.1, "top_p": 0.95, "top_k": 64},
     "OpenAI-Compatible": {"temperature": 0.1, "top_p": 0.95, "top_k": 40},
+    # AgentRouter mirrors OpenRouter's sampling profile (it's an
+    # OpenAI-compatible gateway with the same parameter passthrough).
+    "AgentRouter": {"temperature": 0.1, "top_p": 0.95, "top_k": 64},
+    # Notion AI: text-only, conservative sampling. Note that Notion's
+    # runInferenceTranscript only honors temperature + top_p (no top_k), but
+    # we keep top_k in the profile for UI consistency; the endpoint silently
+    # drops it.
+    "Notion AI": {"temperature": 0.1, "top_p": 0.95, "top_k": 0},
 }
 
 

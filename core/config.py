@@ -51,6 +51,25 @@ class TranslationConfig:
     openrouter_api_key: str = ""
     openai_compatible_url: str = "http://localhost:8080/v1"
     openai_compatible_api_key: Optional[str] = ""
+    # AgentRouter (https://agentrouter.org) — OpenAI-compatible gateway with
+    # WAF bypass that auto-switches to the Anthropic Messages path on
+    # `unauthorized_client_error`. See `utils/endpoints/agent_router.py`.
+    agent_router_api_key: str = ""
+    # AgentRouter Relay (Colab / data-center IP scope) — when set, requests
+    # route through a Home-PC relay server (residential IP) via Cloudflare
+    # Tunnel, bypassing Aliyun WAF's data-center ASN block.
+    # See `utils/endpoints/agent_router_relay.py` and `agent_router_relay_server.py`.
+    agent_router_relay_url: str = ""
+    agent_router_relay_token: str = ""
+    agent_router_relay_encryption_key: str = ""
+    # Notion AI — cookie-based auth via 6 credential fields. See
+    # `utils/endpoints/notion.py` and `NOTION_README.md`.
+    notion_token_v2: str = ""
+    notion_space_id: str = ""
+    notion_user_id: str = ""
+    notion_space_view_id: str = ""
+    notion_user_name: str = "user"
+    notion_user_email: str = ""
     model_name: str = "gemini-3.5-flash-lite"
     provider_models: dict[str, Optional[str]] = field(default_factory=dict)
     temperature: float = float(_DEFAULT_SAMPLING["temperature"])
@@ -232,6 +251,51 @@ class MangaTranslatorConfig:
         ):  # Check if it's None or empty string
             self.translation.openai_compatible_api_key = os.environ.get(
                 "OPENAI_COMPATIBLE_API_KEY", ""
+            )
+        # AgentRouter — env fallback (AGENTROUTER_API_KEY).
+        if not self.translation.agent_router_api_key:
+            self.translation.agent_router_api_key = os.environ.get(
+                "AGENTROUTER_API_KEY", ""
+            )
+        # AgentRouter Relay — env fallbacks. When all three are set, the
+        # relay is active and requests route through the Home-PC relay
+        # server instead of directly to agentrouter.org.
+        if not self.translation.agent_router_relay_url:
+            self.translation.agent_router_relay_url = os.environ.get(
+                "AGENTROUTER_RELAY_URL", ""
+            )
+        if not self.translation.agent_router_relay_token:
+            self.translation.agent_router_relay_token = os.environ.get(
+                "AGENTROUTER_RELAY_TOKEN", ""
+            )
+        if not self.translation.agent_router_relay_encryption_key:
+            self.translation.agent_router_relay_encryption_key = os.environ.get(
+                "AGENTROUTER_RELAY_ENCRYPTION_KEY", ""
+            )
+        # Notion AI — env fallbacks for all 6 credential fields.
+        if not self.translation.notion_token_v2:
+            self.translation.notion_token_v2 = os.environ.get(
+                "NOTION_TOKEN_V2", ""
+            )
+        if not self.translation.notion_space_id:
+            self.translation.notion_space_id = os.environ.get(
+                "NOTION_SPACE_ID", ""
+            )
+        if not self.translation.notion_user_id:
+            self.translation.notion_user_id = os.environ.get(
+                "NOTION_USER_ID", ""
+            )
+        if not self.translation.notion_space_view_id:
+            self.translation.notion_space_view_id = os.environ.get(
+                "NOTION_SPACE_VIEW_ID", ""
+            )
+        if not self.translation.notion_user_name or self.translation.notion_user_name == "user":
+            env_name = os.environ.get("NOTION_USER_NAME", "")
+            if env_name:
+                self.translation.notion_user_name = env_name
+        if not self.translation.notion_user_email:
+            self.translation.notion_user_email = os.environ.get(
+                "NOTION_USER_EMAIL", ""
             )
         if not self.outside_text.huggingface_token:
             self.outside_text.huggingface_token = os.environ.get("HF_TOKEN", "")
