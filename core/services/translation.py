@@ -75,9 +75,16 @@ TRANSLATION_PATTERN = re.compile(
 )
 
 
-def _build_system_prompt_ocr(input_language, reading_direction):
+def _build_system_prompt_ocr(
+    input_language: Optional[str],
+    reading_direction: str,
+) -> str:
     lang_label = f"{input_language} " if input_language else ""
-    direction = "right-to-left" if (reading_direction or "rtl").lower() == "rtl" else "left-to-right"
+    direction = (
+        "right-to-left"
+        if (reading_direction or "rtl").lower() == "rtl"
+        else "left-to-right"
+    )
 
     return f"""
 ## ROLE
@@ -106,7 +113,11 @@ Your sole purpose is to accurately transcribe the original text from a series of
 """  # noqa
 
 
-def _format_previous_context_prompt_note(previous_context_image_count, previous_context_text_count, image_order):
+def _format_previous_context_prompt_note(
+    previous_context_image_count: int,
+    previous_context_text_count: int,
+    image_order: str,
+) -> str:
     has_images = previous_context_image_count > 0
     has_text = previous_context_text_count > 0
 
@@ -138,13 +149,25 @@ def _format_previous_context_prompt_note(previous_context_image_count, previous_
 
 
 def _build_system_prompt_translation(
-    output_language, mode, reading_direction, full_page_context=False,
-    previous_context_image_count=0, previous_context_text_count=0,
-):
-    direction = "right-to-left" if (reading_direction or "rtl").lower() == "rtl" else "left-to-right"
+    output_language: str,
+    mode: str,
+    reading_direction: str,
+    full_page_context: bool = False,
+    previous_context_image_count: int = 0,
+    previous_context_text_count: int = 0,
+) -> str:
+    direction = (
+        "right-to-left"
+        if (reading_direction or "rtl").lower() == "rtl"
+        else "left-to-right"
+    )
     input_type = "transcriptions" if mode == "two-step" else "image crops"
 
-    cohesion_visual = " Refer to the full-page image to resolve ambiguous context." if full_page_context else ""
+    cohesion_visual = (
+        " Refer to the full-page image to resolve ambiguous context."
+        if full_page_context
+        else ""
+    )
 
     if mode == "two-step":
         edge_cases = """- **Edge Cases:**
@@ -226,24 +249,42 @@ You must use the following markdown-style markers to convey emphasis:
 - Do not include section headers, explanations, internal thoughts, or any extra formatting anywhere in your response.
 """  # noqa
     else:
-        raise ValueError(f"Invalid mode '{mode}' specified for translation system prompt.")
+        raise ValueError(
+            f"Invalid mode '{mode}' specified for translation system prompt."
+        )
 
     return shared_components + output_schema
 
 
-def _is_reasoning_model_google(model_name):
+def _is_reasoning_model_google(model_name: str) -> bool:
+    """Check if a Google model is reasoning-capable."""
     return is_google_reasoning_model(model_name)
 
 
-def _is_reasoning_model_openai(model_name):
+def _is_reasoning_model_openai(model_name: str) -> bool:
+    """Check if an OpenAI model is reasoning-capable."""
     return _is_openai_reasoning_meta(model_name)
 
 
-def _is_reasoning_model_anthropic(model_name):
+def _is_reasoning_model_anthropic(model_name: str) -> bool:
+    """Check if an Anthropic model is reasoning-capable."""
     return is_anthropic_reasoning_model(model_name)
 
 
-def _add_media_resolution_to_part(part, media_resolution_ui):
+def _add_media_resolution_to_part(
+    part: Dict[str, Any],
+    media_resolution_ui: str,
+) -> Dict[str, Any]:
+    """
+    Add media_resolution to an inline_data part.
+
+    Args:
+        part: Part dictionary with inline_data
+        media_resolution_ui: UI format media resolution ("auto"/"high"/"medium"/"low")
+
+    Returns:
+        Part dictionary with media_resolution added
+    """
     if "inline_data" not in part:
         return part
 
@@ -262,17 +303,43 @@ def _add_media_resolution_to_part(part, media_resolution_ui):
     return result
 
 
-def _build_generation_config(provider, model_name, config, debug=False, prompt_cache_key=None):
+def _build_generation_config(
+    provider: str,
+    model_name: str,
+    config: TranslationConfig,
+    debug: bool = False,
+    prompt_cache_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Build provider-specific generation config dictionary.
+
+    Centralizes logic for:
+    - Base parameters (temperature, top_p, top_k)
+    - Provider-specific parameter names and constraints
+    - Reasoning model detection and token limits
+    - Special features (thinking, reasoning_effort, etc.)
+
+    Args:
+        provider: Provider name (Google, OpenAI, Anthropic, SpaceXAI, OpenRouter, OpenAI-Compatible)
+        model_name: Model identifier
+        config: TranslationConfig with all settings
+        debug: Whether to log debug messages
+
+    Returns:
+        Dictionary with generation config parameters for the specific provider
+    """
     temperature = config.temperature
     top_p = config.top_p
     top_k = config.top_k
     use_sampling = config.use_custom_sampling
 
-    def normalize_image_detail():
+    def normalize_image_detail() -> str:
         image_detail = (config.image_detail or "auto").lower()
         if image_detail not in ("auto", "original", "high", "low"):
             image_detail = "auto"
-        if image_detail == "original" and not supports_openai_original_image_detail(model_name):
+        if image_detail == "original" and not supports_openai_original_image_detail(
+            model_name
+        ):
             image_detail = "high"
         return image_detail
 
@@ -313,9 +380,17 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
     if provider == "Google":
         is_gemini_3 = is_gemini_3_model(model_name)
         is_gemma = is_gemma_model(model_name)
-        generation_config = {"maxOutputTokens": max_tokens_value}
+        generation_config = {
+            "maxOutputTokens": max_tokens_value,
+        }
         if use_sampling:
-            generation_config.update({"temperature": temperature, "topP": top_p, "topK": top_k})
+            generation_config.update(
+                {
+                    "temperature": temperature,
+                    "topP": top_p,
+                    "topK": top_k,
+                }
+            )
         if not is_gemini_3:
             media_resolution_mapping = {
                 "auto": "MEDIA_RESOLUTION_UNSPECIFIED",
@@ -330,7 +405,10 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         if is_gemini_3 or is_gemma:
             reasoning_effort = config.reasoning_effort or "high"
             generation_config["thinkingConfig"] = {"thinkingLevel": reasoning_effort}
-            log_message(f"Using reasoning effort '{reasoning_effort}' for {model_name}", verbose=debug)
+            log_message(
+                f"Using reasoning effort '{reasoning_effort}' for {model_name}",
+                verbose=debug,
+            )
         elif _is_reasoning_model_google(model_name) and not is_gemini_3:
             reasoning_effort = config.reasoning_effort or "auto"
             is_flash = is_gemini_25_flash_model(model_name)
@@ -342,15 +420,25 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
                 elif is_pro:
                     generation_config["thinkingConfig"] = {"thinkingBudget": 128}
                     log_message(
-                        f"Using 'none' reasoning effort (thinkingBudget: 128) for {model_name}", verbose=debug
+                        f"Using 'none' reasoning effort (thinkingBudget: 128) for {model_name}",
+                        verbose=debug,
                     )
                 else:
-                    log_message(f"Warning: 'none' not supported for {model_name}, using 'auto'", verbose=debug)
+                    log_message(
+                        f"Warning: 'none' not supported for {model_name}, using 'auto'",
+                        verbose=debug,
+                    )
             elif reasoning_effort == "auto":
-                log_message(f"Using auto reasoning allocation for {model_name}", verbose=debug)
+                log_message(
+                    f"Using auto reasoning allocation for {model_name}", verbose=debug
+                )
             else:
-                thinking_budget = calculate_reasoning_budget(max_tokens_value, reasoning_effort)
-                generation_config["thinkingConfig"] = {"thinkingBudget": thinking_budget}
+                thinking_budget = calculate_reasoning_budget(
+                    max_tokens_value, reasoning_effort
+                )
+                generation_config["thinkingConfig"] = {
+                    "thinkingBudget": thinking_budget
+                }
                 log_message(
                     f"Using reasoning effort '{reasoning_effort}' (budget: {thinking_budget} tokens) for {model_name}",
                     verbose=debug,
@@ -358,9 +446,16 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         return generation_config
 
     elif provider == "OpenAI":
-        generation_config = {"max_output_tokens": max_tokens_value}
+        generation_config = {
+            "max_output_tokens": max_tokens_value,
+        }
         if use_sampling:
-            generation_config.update({"temperature": temperature, "top_p": top_p})
+            generation_config.update(
+                {
+                    "temperature": temperature,
+                    "top_p": top_p,
+                }
+            )  # top_k not supported by OpenAI
         generation_config["image_detail"] = normalize_image_detail()
         is_chat = is_gpt5_chat_variant(model_name)
         if _is_reasoning_model_openai(model_name) and not is_chat:
@@ -383,16 +478,28 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
     elif provider == "Anthropic":
         is_reasoning = _is_reasoning_model_anthropic(model_name)
         anthropic_flags = anthropic_model_flags(model_name)
-        generation_config = {"max_tokens": max_tokens_value, "_metadata": dict(anthropic_flags)}
+        generation_config = {
+            "max_tokens": max_tokens_value,
+            "_metadata": dict(anthropic_flags),
+        }
         if use_sampling:
-            generation_config.update({"temperature": min(temperature, 1.0), "top_k": top_k})
+            generation_config.update(
+                {
+                    "temperature": min(temperature, 1.0),
+                    "top_k": top_k,
+                }
+            )
         if is_reasoning:
             omit_thinking = anthropic_flags.get("is_claude_omit_thinking", False)
             adaptive_default = anthropic_flags.get("is_claude_adaptive_default", False)
-            reasoning_effort = config.reasoning_effort or ("auto" if adaptive_default else "none")
+            reasoning_effort = config.reasoning_effort or (
+                "auto" if adaptive_default else "none"
+            )
             generation_config["reasoning_effort"] = reasoning_effort
             if adaptive_default and not omit_thinking:
-                generation_config["thinking_type"] = "disabled" if reasoning_effort == "none" else "adaptive"
+                generation_config["thinking_type"] = (
+                    "disabled" if reasoning_effort == "none" else "adaptive"
+                )
             elif anthropic_flags.get("is_claude_effort_max") and not omit_thinking:
                 if reasoning_effort == "auto":
                     generation_config["thinking_type"] = "adaptive"
@@ -404,11 +511,19 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         return generation_config
 
     elif provider == "SpaceXAI":
-        generation_config = {"max_tokens": max_tokens_value, "media_resolution": config.media_resolution}
+        generation_config = {
+            "max_tokens": max_tokens_value,
+            "media_resolution": config.media_resolution,
+        }
         if prompt_cache_key:
             generation_config["prompt_cache_key"] = prompt_cache_key
         if use_sampling:
-            generation_config.update({"temperature": temperature, "top_p": top_p})
+            generation_config.update(
+                {
+                    "temperature": temperature,
+                    "top_p": top_p,
+                }
+            )
         if supports_xai_reasoning_parameter(model_name):
             reasoning_effort = config.reasoning_effort or "high"
             generation_config["reasoning_effort"] = reasoning_effort
@@ -416,9 +531,16 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
 
     elif provider == "DeepSeek":
         is_reasoning = is_deepseek_reasoning_model(model_name)
-        generation_config = {"max_tokens": max_tokens_value}
+        generation_config = {
+            "max_tokens": max_tokens_value,
+        }
         if use_sampling:
-            generation_config.update({"temperature": temperature, "top_p": top_p})
+            generation_config.update(
+                {
+                    "temperature": temperature,
+                    "top_p": top_p,
+                }
+            )
         if is_reasoning:
             reasoning_effort = config.reasoning_effort or "high"
             thinking_type = "enabled" if reasoning_effort != "none" else "disabled"
@@ -429,11 +551,20 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
 
     elif provider == "Z.ai":
         is_reasoning = is_zai_reasoning_model(model_name)
-        generation_config = {"max_tokens": max_tokens_value}
+        generation_config = {
+            "max_tokens": max_tokens_value,
+        }
         if use_sampling:
-            generation_config.update({"temperature": temperature, "top_p": top_p})
+            generation_config.update(
+                {
+                    "temperature": temperature,
+                    "top_p": top_p,
+                }
+            )
         if is_reasoning:
-            reasoning_effort = config.reasoning_effort or ("high" if supports_zai_reasoning_effort(model_name) else "auto")
+            reasoning_effort = config.reasoning_effort or (
+                "high" if supports_zai_reasoning_effort(model_name) else "auto"
+            )
             thinking_type = "enabled" if reasoning_effort != "none" else "disabled"
             generation_config["thinking"] = {"type": thinking_type}
             if thinking_type == "enabled" and supports_zai_reasoning_effort(model_name):
@@ -443,9 +574,16 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
     elif provider == "Moonshot AI":
         is_reasoning = is_moonshot_reasoning_model(model_name)
 
-        generation_config = {"max_tokens": max_tokens_value}
+        generation_config = {
+            "max_tokens": max_tokens_value,
+        }
         if use_sampling:
-            generation_config.update({"temperature": min(temperature, 1.0), "top_p": top_p})
+            generation_config.update(
+                {
+                    "temperature": min(temperature, 1.0),
+                    "top_p": top_p,
+                }
+            )
 
         if is_reasoning:
             if supports_moonshot_reasoning_effort(model_name):
@@ -453,7 +591,10 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
                 if reasoning_effort not in ("low", "high", "max"):
                     reasoning_effort = "high"
                 generation_config["reasoning_effort"] = reasoning_effort
-                log_message(f"Using reasoning effort '{reasoning_effort}' for {model_name}", verbose=debug)
+                log_message(
+                    f"Using reasoning effort '{reasoning_effort}' for {model_name}",
+                    verbose=debug,
+                )
             else:
                 reasoning_effort = config.reasoning_effort or "auto"
                 thinking_type = "enabled" if reasoning_effort != "none" else "disabled"
@@ -463,9 +604,16 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
     elif provider == "Xiaomi MiMo":
         is_reasoning = is_mimo_reasoning_model(model_name)
 
-        generation_config = {"max_tokens": max_tokens_value}
+        generation_config = {
+            "max_tokens": max_tokens_value,
+        }
         if use_sampling:
-            generation_config.update({"temperature": min(temperature, 1.0), "top_p": top_p})
+            generation_config.update(
+                {
+                    "temperature": min(temperature, 1.0),
+                    "top_p": top_p,
+                }
+            )
 
         if is_reasoning:
             reasoning_effort = config.reasoning_effort or "auto"
@@ -484,7 +632,11 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         generation_config = {"max_tokens": max_tokens_value}
         if use_sampling:
             generation_config.update(
-                {"temperature": temperature, "top_p": top_p if not is_anthropic_model else None, "top_k": top_k}
+                {
+                    "temperature": temperature,
+                    "top_p": top_p if not is_anthropic_model else None,
+                    "top_k": top_k,
+                }
             )
         if is_openai_model:
             generation_config["image_detail"] = normalize_image_detail()
@@ -494,6 +646,7 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         is_gpt5_1 = is_openai_model and "gpt-5.1" in model_lower
         is_gpt5 = is_openai_model and "gpt-5" in model_lower and not is_gpt5_1
         is_anthropic_reasoning = is_anthropic_reasoning_model(model_name)
+        # OpenRouter Grok metadata omit explicit reasoning tags in name
         is_grok_reasoning = is_grok_model and "non-reasoning" not in model_lower
 
         anthropic_flags = anthropic_model_flags(model_name)
@@ -514,7 +667,9 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
 
         if is_openai_reasoning or is_anthropic_reasoning or is_grok_reasoning:
             if is_anthropic_reasoning:
-                is_claude_adaptive_default = anthropic_flags.get("is_claude_adaptive_default", False)
+                is_claude_adaptive_default = anthropic_flags.get(
+                    "is_claude_adaptive_default", False
+                )
                 is_claude_46 = (
                     anthropic_flags.get("is_claude_effort_max")
                     and not anthropic_flags.get("is_claude_effort_xhigh")
@@ -535,6 +690,7 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         if anthropic_flags and config.effort:
             generation_config["effort"] = config.effort
 
+        # GPT-5 series verbosity
         if is_gpt5_model and not is_gpt5_chat_variant(model_name):
             generation_config["verbosity"] = config.verbosity or "low"
 
@@ -550,6 +706,10 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         return generation_config
 
     elif provider == "AgentRouter":
+        # AgentRouter is an OpenAI-compatible gateway with passthrough
+        # sampling + reasoning params. The endpoint module handles all
+        # family-specific quirks (top_k drop for OpenAI/Claude, reasoning
+        # envelope shape, Anthropic-path fallback wire format).
         generation_config = {"max_tokens": max_tokens_value}
         if use_sampling:
             generation_config["temperature"] = temperature
@@ -558,16 +718,24 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         is_reasoning = is_agent_router_reasoning_model(model_name)
         if is_reasoning:
             reasoning_effort = config.reasoning_effort or "high"
+            # Normalize: AgentRouter accepts high/medium/low on the OpenAI
+            # path and "auto" on the Anthropic path for Claude 4.6+.
             if reasoning_effort == "none":
+                # Don't send reasoning param — model just won't think.
                 pass
             else:
                 generation_config["reasoning_effort"] = reasoning_effort
                 log_message(
-                    f"Using reasoning effort '{reasoning_effort}' for {model_name} via AgentRouter", verbose=debug
+                    f"Using reasoning effort '{reasoning_effort}' for "
+                    f"{model_name} via AgentRouter",
+                    verbose=debug,
                 )
         return generation_config
 
     elif provider == "Notion AI":
+        # Notion AI's runInferenceTranscript accepts only `max_tokens`,
+        # `temperature`, `top_p` in its `parameters` block. The endpoint
+        # module handles codename mapping and thread-type resolution.
         generation_config = {"max_tokens": max_tokens_value}
         if use_sampling:
             generation_config["temperature"] = min(temperature, 1.0)
@@ -578,7 +746,9 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
             if reasoning_effort != "none":
                 generation_config["reasoning_effort"] = reasoning_effort
                 log_message(
-                    f"Using reasoning effort '{reasoning_effort}' for {model_name} via Notion AI", verbose=debug
+                    f"Using reasoning effort '{reasoning_effort}' for "
+                    f"{model_name} via Notion AI",
+                    verbose=debug,
                 )
         return generation_config
 
@@ -586,14 +756,28 @@ def _build_generation_config(provider, model_name, config, debug=False, prompt_c
         raise TranslationError(f"Unknown provider for generation config: {provider}")
 
 
-def _call_llm_endpoint(config, parts, prompt_text, debug=False, system_prompt=None, prompt_cache_key=None):
+def _call_llm_endpoint(
+    config: TranslationConfig,
+    parts: List[Dict[str, Any]],
+    prompt_text: str,
+    debug: bool = False,
+    system_prompt: Optional[str] = None,
+    prompt_cache_key: Optional[str] = None,
+) -> Optional[str]:
+    """Internal helper to dispatch API calls based on provider."""
     provider = config.provider
     model_name = config.model_name
     api_parts = parts + [{"text": prompt_text}]
     coordinator = getattr(config, "request_coordinator", None)
     if coordinator is not None and not coordinator.in_slot():
         return coordinator.run(
-            _call_llm_endpoint, config, parts, prompt_text, debug, system_prompt, prompt_cache_key
+            _call_llm_endpoint,
+            config,
+            parts,
+            prompt_text,
+            debug,
+            system_prompt,
+            prompt_cache_key,
         )
 
     try:
@@ -601,29 +785,50 @@ def _call_llm_endpoint(config, parts, prompt_text, debug=False, system_prompt=No
             api_key = config.google_api_key
             if not api_key:
                 raise TranslationError("Google API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_gemini_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
                 enable_code_execution=config.enable_code_execution,
             )
         elif provider == "OpenAI":
             api_key = config.openai_api_key
             if not api_key:
                 raise TranslationError("OpenAI API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_openai_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "Anthropic":
             api_key = config.anthropic_api_key
             if not api_key:
                 raise TranslationError("Anthropic API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_anthropic_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "SpaceXAI":
             api_key = config.xai_api_key
@@ -633,63 +838,109 @@ def _call_llm_endpoint(config, parts, prompt_text, debug=False, system_prompt=No
                 provider, model_name, config, debug, prompt_cache_key=prompt_cache_key
             )
             return call_xai_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "DeepSeek":
             api_key = config.deepseek_api_key
             if not api_key:
                 raise TranslationError("DeepSeek API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_deepseek_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
             )
         elif provider == "Z.ai":
             api_key = config.zai_api_key
             if not api_key:
                 raise TranslationError("Z.ai API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_zai_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "Moonshot AI":
             api_key = config.moonshot_api_key
             if not api_key:
                 raise TranslationError("Moonshot API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_moonshot_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "Xiaomi MiMo":
             api_key = config.mimo_api_key
             if not api_key:
                 raise TranslationError("MiMo API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_mimo_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "OpenRouter":
             api_key = config.openrouter_api_key
             if not api_key:
                 raise TranslationError("OpenRouter API key is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_openrouter_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "OpenAI-Compatible":
             base_url = config.openai_compatible_url
-            api_key = config.openai_compatible_api_key
+            api_key = config.openai_compatible_api_key  # Optional
             if not base_url:
                 raise TranslationError("OpenAI-Compatible URL is missing.")
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_openai_compatible_endpoint(
-                base_url=base_url, api_key=api_key, model_name=model_name, parts=api_parts,
-                generation_config=generation_config, system_prompt=system_prompt, debug=debug,
+                base_url=base_url,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
             )
         elif provider == "AgentRouter":
             api_key = config.agent_router_api_key
@@ -699,12 +950,21 @@ def _call_llm_endpoint(config, parts, prompt_text, debug=False, system_prompt=No
                     "https://agentrouter.org/console/token and set it via "
                     "the UI or AGENTROUTER_API_KEY env var."
                 )
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_agent_router_endpoint(
-                api_key=api_key, model_name=model_name, parts=api_parts, generation_config=generation_config,
-                system_prompt=system_prompt, debug=debug, enable_web_search=config.enable_web_search,
+                api_key=api_key,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                system_prompt=system_prompt,
+                debug=debug,
+                enable_web_search=config.enable_web_search,
             )
         elif provider == "Notion AI":
+            # Notion AI requires 6 credential fields. Validate the required 3
+            # here; the endpoint module handles env-var fallback for the rest.
             if not config.notion_token_v2:
                 raise TranslationError(
                     "Notion token_v2 is missing. Extract it from your "
@@ -714,28 +974,70 @@ def _call_llm_endpoint(config, parts, prompt_text, debug=False, system_prompt=No
                 )
             if not config.notion_space_id:
                 raise TranslationError(
-                    "Notion space_id is missing. Find it in DevTools Network tab as the `x-notion-space-id` header."
+                    "Notion space_id is missing. Find it in DevTools "
+                    "Network tab as the `x-notion-space-id` header."
                 )
             if not config.notion_user_id:
                 raise TranslationError(
                     "Notion user_id is missing. Find it in DevTools "
                     "Network tab as the `x-notion-active-user-header`."
                 )
-            generation_config = _build_generation_config(provider, model_name, config, debug)
+            generation_config = _build_generation_config(
+                provider, model_name, config, debug
+            )
             return call_notion_endpoint(
-                token_v2=config.notion_token_v2, space_id=config.notion_space_id, user_id=config.notion_user_id,
-                model_name=model_name, parts=api_parts, generation_config=generation_config,
-                space_view_id=config.notion_space_view_id, user_name=config.notion_user_name or "user",
-                user_email=config.notion_user_email or "", system_prompt=system_prompt, debug=debug,
+                token_v2=config.notion_token_v2,
+                space_id=config.notion_space_id,
+                user_id=config.notion_user_id,
+                model_name=model_name,
+                parts=api_parts,
+                generation_config=generation_config,
+                space_view_id=config.notion_space_view_id,
+                user_name=config.notion_user_name or "user",
+                user_email=config.notion_user_email or "",
+                system_prompt=system_prompt,
+                debug=debug,
             )
         else:
-            raise TranslationError(f"Unknown translation provider specified: {provider}")
+            raise TranslationError(
+                f"Unknown translation provider specified: {provider}"
+            )
 
     except (ValueError, RuntimeError):
         raise
 
 
-def _parse_llm_response_unified(response_text, total_elements, provider, debug=False):
+def _parse_llm_response_unified(
+    response_text: Optional[str],
+    total_elements: int,
+    provider: str,
+    debug: bool = False,
+) -> List[str]:
+    """Parse an LLM response containing a single numbered list.
+
+    Every provider now shares one hardened parser
+    (:func:`utils.numbered_list.parse_numbered_list`), which implements the
+    anti-bug rules P-01..P-06 and P-12:
+
+      * P-01 - accepts every separator LLMs actually emit
+        (``.  :  )  ]  -  \u2013  \u2014  \uff0e  \uff1a  \u3001``) plus ``**``/``__``/`````` wrappers.
+      * P-02 - a line missing its separator never absorbs the next item, and
+        its text is kept instead of being discarded.
+      * P-03 - a missing index becomes ``""``. It is NEVER a marker string:
+        painting ``[Provider: Missing item 3]`` into the artwork was the
+        original user-visible defect.
+      * P-04 - the returned list always has exactly ``total_elements`` slots.
+      * P-05 - items that share one physical line are split, even when the
+        rest of the response is multi-line. This is the glued-index defect
+        (``"2. 3. You're saying that?"``) that shifted a translation into the
+        wrong speech bubble.
+      * P-06 - markdown code fences are stripped.
+      * P-12 - one implementation, one behaviour, for all providers.
+
+    Before this change only AgentRouter / Notion AI used a tolerant parser;
+    every other provider used a strict regex that produced the wrong-bubble
+    and missing-item output reported from production.
+    """
     if response_text is None:
         log_message(f"API call failed: {provider} returned None", always_print=True)
         raise TranslationError(f"{provider}: API failed (returned None)")
@@ -744,14 +1046,23 @@ def _parse_llm_response_unified(response_text, total_elements, provider, debug=F
         raise TranslationError(f"{provider}: Empty response")
 
     try:
-        log_message(f"Parsing {provider} unified response: {len(response_text)} chars", verbose=debug)
+        log_message(
+            f"Parsing {provider} unified response: {len(response_text)} chars",
+            verbose=debug,
+        )
         log_message(f"Raw response:\n---\n{response_text}\n---", always_print=True)
 
         parsed = parse_numbered_list(response_text, total_elements)
 
-        final_list = [item if item else "" for item in parsed.items]
+        # P-03: None -> "". The renderer treats "" as "leave this bubble
+        # alone", which is always better than defacing the art with an
+        # internal error marker.
+        final_list: List[str] = [item if item else "" for item in parsed.items]
 
-        log_message(f"Parsed {provider} unified response: {parsed.summary()}", verbose=debug)
+        log_message(
+            f"Parsed {provider} unified response: {parsed.summary()}",
+            verbose=debug,
+        )
         if parsed.unglued_indices:
             log_message(
                 f"{provider}: recovered item(s) {parsed.unglued_indices} that the "
@@ -760,7 +1071,8 @@ def _parse_llm_response_unified(response_text, total_elements, provider, debug=F
             )
         if parsed.renumbered:
             log_message(
-                f"{provider}: response numbering was shifted; realigned positionally ({total_elements} items).",
+                f"{provider}: response numbering was shifted; realigned "
+                f"positionally ({total_elements} items).",
                 always_print=True,
             )
         if parsed.missing_indices:
@@ -773,11 +1085,26 @@ def _parse_llm_response_unified(response_text, total_elements, provider, debug=F
         return final_list
 
     except Exception as e:
-        log_message(f"Failed to parse {provider} unified response: {str(e)}", always_print=True)
+        log_message(
+            f"Failed to parse {provider} unified response: {str(e)}",
+            always_print=True,
+        )
+        # P-03: never hand renderable marker text back to the pipeline.
         return [""] * total_elements
 
 
-def _prepare_images_for_ocr(images_b64, verbose=False):
+def _prepare_images_for_ocr(
+    images_b64: List[str], verbose: bool = False
+) -> List[Optional[Image.Image]]:
+    """Prepare base64-encoded images for OCR by decoding and converting to RGB.
+
+    Args:
+        images_b64: List of base64-encoded image strings
+        verbose: Whether to print verbose logging
+
+    Returns:
+        List of PIL Images (or None for decode failures), all in RGB mode
+    """
     pil_images = []
     for img_b64 in images_b64:
         try:
@@ -787,12 +1114,25 @@ def _prepare_images_for_ocr(images_b64, verbose=False):
                 pil_img = pil_img.convert("RGB")
             pil_images.append(pil_img)
         except Exception as e:
-            log_message(f"Failed to decode image for manga-ocr: {e}", always_print=True)
+            log_message(
+                f"Failed to decode image for manga-ocr: {e}",
+                always_print=True,
+            )
             pil_images.append(None)
     return pil_images
 
 
-def _format_ocr_results(extracted_texts, bubble_metadata):
+def _format_ocr_results(
+    extracted_texts: List[str],
+    bubble_metadata: List[Dict[str, Any]],
+) -> None:
+    """Format and log OCR results.
+
+    Args:
+        extracted_texts: List of extracted text strings
+        bubble_metadata: List of metadata dicts for text elements
+        verbose: Whether to print verbose logging
+    """
     log_lines = []
 
     for i, text in enumerate(extracted_texts):
@@ -804,14 +1144,30 @@ def _format_ocr_results(extracted_texts, bubble_metadata):
         log_lines.append(f"{prefix}: {type_label} {text}")
 
     if log_lines:
-        log_message(f"Raw OCR output:\n---\n{chr(10).join(log_lines)}\n---", always_print=True)
+        log_message(
+            f"Raw OCR output:\n---\n{chr(10).join(log_lines)}\n---",
+            always_print=True,
+        )
 
 
-def _check_ocr_failure(texts, provider=None):
+def _check_ocr_failure(texts: List[str], provider: Optional[str] = None) -> bool:
+    """Check if all OCR results indicate failure.
+
+    Args:
+        texts: List of extracted text strings
+        provider: Optional provider name for LLM OCR failure detection
+
+    Returns:
+        True if all texts indicate failure, False otherwise
+    """
     if not texts:
         return True
 
     if provider:
+        # Provider-agnostic: any usable text means OCR did not fully fail.
+        # The old check looked for the exact literal f"[{provider}-OCR:" which
+        # silently stopped working once the parser stopped emitting marker
+        # strings (and never matched decorated provider labels correctly).
         for text in texts:
             stripped = (text or "").strip()
             if stripped and not is_internal_placeholder(stripped):
@@ -821,7 +1177,15 @@ def _check_ocr_failure(texts, provider=None):
         return all(text == "[OCR FAILED]" for text in texts)
 
 
-def _format_previous_context_texts(previous_context_texts):
+def _format_previous_context_texts(
+    previous_context_texts: Optional[List[List[str]]],
+) -> str:
+    """Format previous-page OCR transcripts as a labeled context block.
+
+    Pages are listed oldest-to-newest (matching the previous-image convention).
+    Empty/failed entries are omitted, and the section is suppressed entirely
+    when no usable transcripts remain.
+    """
     if not previous_context_texts:
         return ""
 
@@ -850,7 +1214,15 @@ def _format_previous_context_texts(previous_context_texts):
     )
 
 
-def _format_special_instructions(config):
+def _format_special_instructions(config: TranslationConfig) -> str:
+    """Format user's special instructions section for prompts.
+
+    Args:
+        config: TranslationConfig with special_instructions
+
+    Returns:
+        Formatted special instructions string (empty if none)
+    """
     if config.special_instructions and config.special_instructions.strip():
         return f"""
 
@@ -860,7 +1232,16 @@ def _format_special_instructions(config):
     return ""
 
 
-def _build_rosetta_instruction(output_language, special_instructions=None):
+def _build_rosetta_instruction(
+    output_language: str,
+    special_instructions: Optional[str] = None,
+) -> str:
+    """Build instruction prompt for YanoljaNEXT Rosetta translation models.
+
+    Follows the Rosetta chat template format: concise instruction with target
+    language, context, tone, optional glossary, and output format.
+    Special instructions are mapped to the Glossary field.
+    """
     instruction = (
         f"Translate the user's text to {output_language}. "
         f"Keep the JSON structure and keys.\n"
@@ -885,12 +1266,25 @@ def _build_rosetta_instruction(output_language, special_instructions=None):
     return instruction
 
 
-def _build_rosetta_source_prompt(extracted_texts):
+def _build_rosetta_source_prompt(extracted_texts: List[str]) -> str:
+    """Format OCR texts as JSON for Rosetta models.
+
+    Returns a JSON object with string keys "1", "2", etc.
+    """
     data = {str(i + 1): text for i, text in enumerate(extracted_texts)}
     return json.dumps(data, ensure_ascii=False)
 
 
-def _parse_rosetta_response(response_text, total_elements, provider, debug=False):
+def _parse_rosetta_response(
+    response_text: Optional[str],
+    total_elements: int,
+    provider: str,
+    debug: bool = False,
+) -> List[str]:
+    """Parse JSON response from a Rosetta (or Hy-MT2) model.
+
+    Falls back to _parse_llm_response_unified if JSON parsing fails.
+    """
     if response_text is None:
         raise TranslationError(f"{provider}: API failed (returned None)")
     if response_text == "":
@@ -898,6 +1292,7 @@ def _parse_rosetta_response(response_text, total_elements, provider, debug=False
 
     log_message(f"Raw response:\n---\n{response_text}\n---", always_print=True)
 
+    # Strip markdown code fences if present
     cleaned = response_text.strip()
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
@@ -916,17 +1311,36 @@ def _parse_rosetta_response(response_text, total_elements, provider, debug=False
                 if val is not None:
                     result.append(str(val).strip())
                 else:
+                    # P-03: never emit renderable marker text. An empty slot
+                    # leaves the bubble untouched instead of defacing the art.
                     result.append("")
-            log_message(f"Parsed {len(parsed)} items from JSON (expected {total_elements})", verbose=debug)
+            log_message(
+                f"Parsed {len(parsed)} items from JSON (expected {total_elements})",
+                verbose=debug,
+            )
             return result
     except (json.JSONDecodeError, TypeError):
-        log_message("JSON response invalid, falling back to numbered-list parser", verbose=debug)
+        log_message(
+            "JSON response invalid, falling back to numbered-list parser",
+            verbose=debug,
+        )
 
     return _parse_llm_response_unified(response_text, total_elements, provider, debug)
 
 
-def _build_hy_mt2_prompt(output_language, extracted_texts, special_instructions=None):
-    source_data = json.dumps({str(i + 1): text for i, text in enumerate(extracted_texts)}, ensure_ascii=False)
+def _build_hy_mt2_prompt(
+    output_language: str,
+    extracted_texts: List[str],
+    special_instructions: Optional[str] = None,
+) -> str:
+    """Build user-only prompt for Hy-MT2 (no system prompt per model card).
+
+    Follows the card's default/terminology templates; source is JSON for multi-bubble.
+    """
+    source_data = json.dumps(
+        {str(i + 1): text for i, text in enumerate(extracted_texts)},
+        ensure_ascii=False,
+    )
 
     prompt = ""
     if special_instructions and special_instructions.strip():
@@ -944,7 +1358,11 @@ def _build_hy_mt2_prompt(output_language, extracted_texts, special_instructions=
             else:
                 term_lines.append(line)
         if term_lines:
-            prompt += "Reference the following translations:\n" + "\n".join(term_lines) + "\n\n"
+            prompt += (
+                "Reference the following translations:\n"
+                + "\n".join(term_lines)
+                + "\n\n"
+            )
 
     prompt += (
         f"Translate the following text into {output_language}. "
@@ -956,7 +1374,21 @@ def _build_hy_mt2_prompt(output_language, extracted_texts, special_instructions=
     return prompt
 
 
-def _perform_manga_ocr(images_b64, bubble_metadata, debug=False):
+def _perform_manga_ocr(
+    images_b64: List[str],
+    bubble_metadata: List[Dict[str, Any]],
+    debug: bool = False,
+) -> List[str]:
+    """Perform OCR using manga-ocr model.
+
+    Args:
+        images_b64: List of base64-encoded images
+        bubble_metadata: List of metadata dicts for text elements
+        debug: Whether to print verbose logging
+
+    Returns:
+        List of extracted text strings, or early return with failure list
+    """
     total_elements = len(images_b64)
     log_message("Using manga-ocr for text extraction", verbose=debug)
 
@@ -1008,18 +1440,36 @@ def _perform_manga_ocr(images_b64, bubble_metadata, debug=False):
     return extracted_texts
 
 
-def _perform_paddle_ocr_vl(images_b64, bubble_metadata, debug=False):
+def _perform_paddle_ocr_vl(
+    images_b64: List[str],
+    bubble_metadata: List[Dict[str, Any]],
+    debug: bool = False,
+) -> List[str]:
+    """Perform OCR using PaddleOCR-VL-1.6 model.
+
+    Args:
+        images_b64: List of base64-encoded images
+        bubble_metadata: List of metadata dicts for text elements
+        debug: Whether to print verbose logging
+
+    Returns:
+        List of extracted text strings, or early return with failure list
+    """
     total_elements = len(images_b64)
     log_message("Using PaddleOCR-VL-1.6 for text extraction", verbose=debug)
 
     cache = get_cache()
-    cache_key = cache.get_manga_ocr_cache_key(images_b64, total_elements, prefix="pocr16_")
+    cache_key = cache.get_manga_ocr_cache_key(
+        images_b64, total_elements, prefix="pocr16_"
+    )
     cached_ocr = cache.get_manga_ocr_result(cache_key)
     if cached_ocr is not None:
         if len(cached_ocr) == total_elements:
             log_message("Using cached PaddleOCR-VL-1.6 results", verbose=debug)
             return cached_ocr
-        log_message("Discarding PaddleOCR-VL-1.6 cache due to length mismatch", verbose=debug)
+        log_message(
+            "Discarding PaddleOCR-VL-1.6 cache due to length mismatch", verbose=debug
+        )
 
     pil_images = _prepare_images_for_ocr(images_b64, verbose=debug)
     extracted_texts = extract_text_with_paddle_ocr_vl(pil_images, verbose=debug)
@@ -1029,6 +1479,7 @@ def _perform_paddle_ocr_vl(images_b64, bubble_metadata, debug=False):
         if text == "[OCR FAILED]" or not text:
             formatted_texts.append(text if text else "[OCR FAILED]")
         else:
+            # Collapse newlines hallucinated by PaddleOCR-VL
             formatted_texts.append(" ".join(text.split()))
 
     extracted_texts = formatted_texts
@@ -1061,9 +1512,31 @@ def _perform_paddle_ocr_vl(images_b64, bubble_metadata, debug=False):
 
 
 def _perform_llm_ocr(
-    config, images_b64, mime_types, ocr_prompt, provider, input_language, reading_direction, debug=False,
-    prompt_cache_key=None,
-):
+    config: TranslationConfig,
+    images_b64: List[str],
+    mime_types: List[str],
+    ocr_prompt: str,
+    provider: str,
+    input_language: Optional[str],
+    reading_direction: str,
+    debug: bool = False,
+    prompt_cache_key: Optional[str] = None,
+) -> List[str]:
+    """Perform OCR using vision LLM.
+
+    Args:
+        config: TranslationConfig
+        images_b64: List of base64-encoded images
+        mime_types: List of MIME types for each image
+        ocr_prompt: OCR prompt text
+        provider: Provider name
+        input_language: Input language
+        reading_direction: Reading direction
+        debug: Whether to print verbose logging
+
+    Returns:
+        List of extracted text strings, or early return with failure list
+    """
     total_elements = len(images_b64)
     ocr_parts = []
     for i, img_b64 in enumerate(images_b64):
@@ -1073,14 +1546,26 @@ def _perform_llm_ocr(
             provider == "Google" and is_gemini_3_model(config.model_name)
         ) or provider == "SpaceXAI"
         if supports_per_part_res:
-            bubble_part = _add_media_resolution_to_part(bubble_part, config.media_resolution_bubbles)
+            bubble_part = _add_media_resolution_to_part(
+                bubble_part, config.media_resolution_bubbles
+            )
         ocr_parts.append(bubble_part)
 
     ocr_system = _build_system_prompt_ocr(input_language, reading_direction)
     ocr_response_text = _call_llm_endpoint(
-        config, ocr_parts, ocr_prompt, debug, system_prompt=ocr_system, prompt_cache_key=prompt_cache_key
+        config,
+        ocr_parts,
+        ocr_prompt,
+        debug,
+        system_prompt=ocr_system,
+        prompt_cache_key=prompt_cache_key,
     )
-    extracted_texts = _parse_llm_response_unified(ocr_response_text, total_elements, provider + "-OCR", debug)
+    extracted_texts = _parse_llm_response_unified(
+        ocr_response_text,
+        total_elements,
+        provider + "-OCR",
+        debug,
+    )
 
     if extracted_texts is None:
         log_message("OCR API call failed", always_print=True)
@@ -1094,9 +1579,46 @@ def _perform_llm_ocr(
 
 
 def call_translation_api_batch(
-    config, images_b64, full_image_b64, mime_types, full_image_mime_type, bubble_metadata,
-    previous_context_images=None, previous_context_texts=None, ocr_texts_output=None, debug=False,
-):
+    config: TranslationConfig,
+    images_b64: List[str],
+    full_image_b64: str,
+    mime_types: List[str],
+    full_image_mime_type: str,
+    bubble_metadata: List[Dict[str, Any]],
+    previous_context_images: Optional[List[Dict[str, str]]] = None,
+    previous_context_texts: Optional[List[List[str]]] = None,
+    ocr_texts_output: Optional[List[str]] = None,
+    debug: bool = False,
+) -> List[str]:
+    """
+    Generates prompts and calls the appropriate LLM API endpoint based on the provider and mode
+    specified in the configuration, translating text from speech bubbles and outside-bubble text.
+
+    Supports "one-step" (OCR+Translate+Style) and "two-step" (OCR then Translate+Style) modes.
+
+    Args:
+        config (TranslationConfig): Configuration object.
+        images_b64 (list): List of base64 encoded images of all text elements, in reading order.
+        full_image_b64 (str): Base64 encoded image of the full manga page.
+        mime_types (List[str]): List of MIME types for each text element image.
+        full_image_mime_type (str): MIME type of the full page image.
+        bubble_metadata (List[Dict]): List of metadata dicts with 'is_outside_text' flags for each image.
+        previous_context_images: Previous source page images, oldest-to-newest, as reference only.
+        previous_context_texts: Per-previous-page OCR transcripts (oldest-to-newest) included as
+            narrative reference only. Each inner list contains the OCR strings for that page in reading order.
+        ocr_texts_output: Optional mutable list. When provided, OCR transcripts (source-language text) for
+            the current page's bubbles are appended in reading order so callers can propagate them as
+            previous-page text context for subsequent calls.
+        debug (bool): Whether to print debugging information.
+
+    Returns:
+        list: List of translated strings (potentially with style markers), one for each input text element.
+              Returns placeholder messages on errors or empty responses.
+
+    Raises:
+        ValueError: If required config (API key, provider, URL) is missing or invalid.
+        RuntimeError: If an API call fails irrecoverably after retries (raised by endpoint functions).
+    """
     provider = config.provider
     import uuid
 
@@ -1109,7 +1631,9 @@ def call_translation_api_batch(
     if not config.send_full_page_context or config.ocr_method != "LLM":
         previous_context_images = []
     previous_context_image_count = len(previous_context_images)
-    cleaned_previous_texts = []
+    # Filter out empty pages (no usable OCR) and trim to configured cap so the
+    # request order matches the prompt order regardless of upstream history gaps.
+    cleaned_previous_texts: List[List[str]] = []
     configured_text_count = int(getattr(config, "previous_context_text_count", 0) or 0)
     if previous_context_texts and configured_text_count > 0:
         for page_texts in previous_context_texts:
@@ -1124,11 +1648,18 @@ def call_translation_api_batch(
     previous_context_text_count = len(cleaned_previous_texts)
     previous_text_section = _format_previous_context_texts(cleaned_previous_texts)
 
+    # Include conditional bubble hints
     total_elements = len(images_b64)
     dialogue_indices = [
-        i + 1 for i, meta in enumerate(bubble_metadata) if not meta.get("is_outside_text", False)
+        i + 1
+        for i, meta in enumerate(bubble_metadata)
+        if not meta.get("is_outside_text", False)
     ]
-    osb_indices = [i + 1 for i, meta in enumerate(bubble_metadata) if meta.get("is_outside_text", False)]
+    osb_indices = [
+        i + 1
+        for i, meta in enumerate(bubble_metadata)
+        if meta.get("is_outside_text", False)
+    ]
 
     hints = []
     if dialogue_indices:
@@ -1146,7 +1677,10 @@ def call_translation_api_batch(
 
     cache = get_cache()
     cache_key = cache.get_translation_cache_key(
-        images_b64, full_image_b64, config, previous_context_images=previous_context_images,
+        images_b64,
+        full_image_b64,
+        config,
+        previous_context_images=previous_context_images,
         previous_context_texts=cleaned_previous_texts,
     )
     cached_translation, cached_ocr_texts = cache.get_translation(cache_key)
@@ -1165,21 +1699,35 @@ def call_translation_api_batch(
         mime_type = mime_types[i] if i < len(mime_types) else "image/jpeg"
         bubble_part = {"inline_data": {"mime_type": mime_type, "data": img_b64}}
         if supports_per_part_res:
-            bubble_part = _add_media_resolution_to_part(bubble_part, config.media_resolution_bubbles)
+            bubble_part = _add_media_resolution_to_part(
+                bubble_part, config.media_resolution_bubbles
+            )
         base_parts.append(bubble_part)
 
     if config.send_full_page_context and full_image_b64:
-        context_part = {"inline_data": {"mime_type": full_image_mime_type, "data": full_image_b64}}
+        context_part = {
+            "inline_data": {
+                "mime_type": full_image_mime_type,
+                "data": full_image_b64,
+            }
+        }
         if supports_per_part_res:
-            context_part = _add_media_resolution_to_part(context_part, config.media_resolution_context)
+            context_part = _add_media_resolution_to_part(
+                context_part, config.media_resolution_context
+            )
         base_parts.append(context_part)
 
     for image in previous_context_images:
         previous_part = {
-            "inline_data": {"mime_type": image.get("mime_type", "image/jpeg"), "data": image.get("data", "")}
+            "inline_data": {
+                "mime_type": image.get("mime_type", "image/jpeg"),
+                "data": image.get("data", ""),
+            }
         }
         if supports_per_part_res:
-            previous_part = _add_media_resolution_to_part(previous_part, config.media_resolution_context)
+            previous_part = _add_media_resolution_to_part(
+                previous_part, config.media_resolution_context
+            )
         base_parts.append(previous_part)
 
     try:
@@ -1197,12 +1745,27 @@ Apply your OCR transcription rules to each image provided.{special_instructions_
             log_message("Starting OCR step", verbose=debug)
 
             if config.ocr_method == "manga-ocr":
-                extracted_texts = _perform_manga_ocr(images_b64, bubble_metadata, debug)
+                extracted_texts = _perform_manga_ocr(
+                    images_b64,
+                    bubble_metadata,
+                    debug,
+                )
             elif config.ocr_method == "paddleocr-vl-1.6":
-                extracted_texts = _perform_paddle_ocr_vl(images_b64, bubble_metadata, debug)
+                extracted_texts = _perform_paddle_ocr_vl(
+                    images_b64,
+                    bubble_metadata,
+                    debug,
+                )
             else:
                 extracted_texts = _perform_llm_ocr(
-                    config, images_b64, mime_types, ocr_prompt, provider, input_language, reading_direction, debug,
+                    config,
+                    images_b64,
+                    mime_types,
+                    ocr_prompt,
+                    provider,
+                    input_language,
+                    reading_direction,
+                    debug,
                     prompt_cache_key=session_prompt_cache_key,
                 )
 
@@ -1211,6 +1774,9 @@ Apply your OCR transcription rules to each image provided.{special_instructions_
             formatted_texts = []
             ocr_failed_indices = set()
             for i, text in enumerate(extracted_texts):
+                # Provider-agnostic detection. The old literal check
+                # (f"[{provider}-OCR:") never matched the decorated labels the
+                # OCR stage actually produces, so failures slipped through.
                 if not (text or "").strip() or is_internal_placeholder(text):
                     formatted_texts.append("[OCR FAILED]")
                     ocr_failed_indices.add(i)
@@ -1233,8 +1799,12 @@ Apply your OCR transcription rules to each image provided.{special_instructions_
                 else ""
             )
             previous_page_context = _format_previous_context_prompt_note(
-                previous_context_image_count, previous_context_text_count,
-                ("current full page first (when present), then previous source pages oldest-to-newest"),
+                previous_context_image_count,
+                previous_context_text_count,
+                (
+                    "current full page first (when present), then previous "
+                    "source pages oldest-to-newest"
+                ),
             )
 
             special_instructions_section = _format_special_instructions(config)
@@ -1257,57 +1827,97 @@ The target language is {output_language}. Use the appropriate translation approa
                 and config.send_full_page_context
                 and full_image_b64
             ):
-                context_part = {"inline_data": {"mime_type": full_image_mime_type, "data": full_image_b64}}
+                context_part = {
+                    "inline_data": {
+                        "mime_type": full_image_mime_type,
+                        "data": full_image_b64,
+                    }
+                }
                 if supports_per_part_res:
-                    context_part = _add_media_resolution_to_part(context_part, config.media_resolution_context)
+                    context_part = _add_media_resolution_to_part(
+                        context_part, config.media_resolution_context
+                    )
                 translation_parts.append(context_part)
 
             for image in previous_context_images:
                 previous_part = {
-                    "inline_data": {"mime_type": image.get("mime_type", "image/jpeg"), "data": image.get("data", "")}
+                    "inline_data": {
+                        "mime_type": image.get("mime_type", "image/jpeg"),
+                        "data": image.get("data", ""),
+                    }
                 }
                 if supports_per_part_res:
-                    previous_part = _add_media_resolution_to_part(previous_part, config.media_resolution_context)
+                    previous_part = _add_media_resolution_to_part(
+                        previous_part, config.media_resolution_context
+                    )
                 translation_parts.append(previous_part)
 
             use_rosetta = is_rosetta_model(model_name)
             use_hy_mt2 = is_hy_mt2_model(model_name)
             if use_rosetta:
-                log_message("YanoljaNEXT Rosetta model detected — using Rosetta prompt format", always_print=True)
-                translation_system = _build_rosetta_instruction(output_language, config.special_instructions)
+                log_message(
+                    "YanoljaNEXT Rosetta model detected — using Rosetta prompt format",
+                    always_print=True,
+                )
+                translation_system = _build_rosetta_instruction(
+                    output_language,
+                    config.special_instructions,
+                )
                 translation_prompt = _build_rosetta_source_prompt(formatted_texts)
-                translation_parts = []
+                translation_parts = []  # text-only model, no image parts
             elif use_hy_mt2:
-                log_message("Hy-MT2 model detected — using Hy-MT2 prompt format", always_print=True)
+                log_message(
+                    "Hy-MT2 model detected — using Hy-MT2 prompt format",
+                    always_print=True,
+                )
                 translation_system = None
                 translation_prompt = _build_hy_mt2_prompt(
-                    output_language, formatted_texts, config.special_instructions
+                    output_language,
+                    formatted_texts,
+                    config.special_instructions,
                 )
                 translation_parts = []
             else:
                 translation_system = _build_system_prompt_translation(
-                    output_language, mode="two-step", reading_direction=reading_direction,
-                    full_page_context=(config.send_full_page_context and bool(full_image_b64)),
+                    output_language,
+                    mode="two-step",
+                    reading_direction=reading_direction,
+                    full_page_context=(
+                        config.send_full_page_context and bool(full_image_b64)
+                    ),
                     previous_context_image_count=previous_context_image_count,
                     previous_context_text_count=previous_context_text_count,
                 )
             translation_response_text = _call_llm_endpoint(
-                config, translation_parts, translation_prompt, debug, system_prompt=translation_system,
+                config,
+                translation_parts,
+                translation_prompt,
+                debug,
+                system_prompt=translation_system,
                 prompt_cache_key=session_prompt_cache_key,
             )
             if use_rosetta or use_hy_mt2:
                 final_translations = _parse_rosetta_response(
-                    translation_response_text, total_elements, provider + "-Translate", debug
+                    translation_response_text,
+                    total_elements,
+                    provider + "-Translate",
+                    debug,
                 )
             else:
                 final_translations = _parse_llm_response_unified(
-                    translation_response_text, total_elements, provider + "-Translate", debug
+                    translation_response_text,
+                    total_elements,
+                    provider + "-Translate",
+                    debug,
                 )
 
             if final_translations is None:
                 log_message("Translation API call failed", always_print=True)
                 combined_results = []
                 for i in range(total_elements):
+                    # P-03: canonical, provider-agnostic sentinels only. Both
+                    # are recognised by `is_internal_placeholder`, so the
+                    # renderer skips them instead of painting them.
                     if i in ocr_failed_indices:
                         combined_results.append("[OCR FAILED]")
                     else:
@@ -1322,12 +1932,17 @@ The target language is {output_language}. Use the appropriate translation approa
                     if final_translations[i] == "[OCR FAILED]":
                         combined_results.append("[OCR FAILED]")
                     else:
-                        log_message(f"Element {i + 1}: LLM ignored OCR failure instruction", verbose=debug)
+                        log_message(
+                            f"Element {i + 1}: LLM ignored OCR failure instruction",
+                            verbose=debug,
+                        )
                         combined_results.append("[OCR FAILED]")
                 else:
                     combined_results.append(final_translations[i])
 
-            cache.set_translation(cache_key, combined_results, ocr_texts=extracted_texts)
+            cache.set_translation(
+                cache_key, combined_results, ocr_texts=extracted_texts
+            )
             if ocr_texts_output is not None:
                 ocr_texts_output.extend(extracted_texts)
             return combined_results
@@ -1341,8 +1956,12 @@ The target language is {output_language}. Use the appropriate translation approa
                 else ""
             )
             previous_page_context = _format_previous_context_prompt_note(
-                previous_context_image_count, previous_context_text_count,
-                ("text crops first, optional current full page, then previous source pages oldest-to-newest"),
+                previous_context_image_count,
+                previous_context_text_count,
+                (
+                    "text crops first, optional current full page, then previous "
+                    "source pages oldest-to-newest"
+                ),
             )
 
             special_instructions_section = _format_special_instructions(config)
@@ -1359,17 +1978,28 @@ For each image, you must perform two steps:
 """  # noqa
 
             one_step_system = _build_system_prompt_translation(
-                output_language, mode="one-step", reading_direction=reading_direction,
-                full_page_context=(config.send_full_page_context and bool(full_image_b64)),
+                output_language,
+                mode="one-step",
+                reading_direction=reading_direction,
+                full_page_context=(
+                    config.send_full_page_context and bool(full_image_b64)
+                ),
                 previous_context_image_count=previous_context_image_count,
                 previous_context_text_count=previous_context_text_count,
             )
             response_text = _call_llm_endpoint(
-                config, base_parts, one_step_prompt, debug, system_prompt=one_step_system,
+                config,
+                base_parts,
+                one_step_prompt,
+                debug,
+                system_prompt=one_step_system,
                 prompt_cache_key=session_prompt_cache_key,
             )
 
-            raw_lines = _parse_llm_response_unified(response_text, total_elements, provider, debug)
+            # Parse one-step format ("Original || Translated")
+            raw_lines = _parse_llm_response_unified(
+                response_text, total_elements, provider, debug
+            )
 
             translations = []
             ocr_texts = []
@@ -1379,6 +2009,8 @@ For each image, you must perform two steps:
                     ocr_texts.append(parts[0].strip())
                     translations.append(parts[1].strip())
                 else:
+                    # Model violated the format — keep the line as the translation
+                    # and mark OCR as failed so it isn't reused as prior context.
                     ocr_texts.append("[OCR FAILED]")
                     translations.append(line)
 
@@ -1387,7 +2019,9 @@ For each image, you must perform two steps:
                 ocr_texts_output.extend(ocr_texts)
             return translations
         else:
-            raise TranslationError(f"Unknown translation_mode specified in config: {translation_mode}")
+            raise TranslationError(
+                f"Unknown translation_mode specified in config: {translation_mode}"
+            )
     except TranslationError:
         raise
     except (ValueError, RuntimeError) as e:
@@ -1396,9 +2030,38 @@ For each image, you must perform two steps:
 
 
 def prepare_bubble_images_for_translation(
-    bubble_data, original_cv_image, upscale_model, device, mime_type, bubble_min_side_pixels,
-    upscale_method="model_lite", whiteout_conjoined_bubbles=True, verbose=False,
-):
+    bubble_data: List[Dict[str, Any]],
+    original_cv_image: np.ndarray,
+    upscale_model: Any,
+    device: Any,
+    mime_type: str,
+    bubble_min_side_pixels: int,
+    upscale_method: str = "model_lite",
+    whiteout_conjoined_bubbles: bool = True,
+    verbose: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Prepare bubble images for translation by cropping, upscaling, color matching, and encoding.
+
+    This function processes each speech bubble to prepare it for the translation API:
+    1. Crops the bubble from the original image
+    2. Upscales the bubble to meet minimum size requirements (based on upscale_method)
+    3. Matches colors to preserve visual consistency (only for model upscaling)
+    4. Encodes the processed bubble as base64 for API transmission
+
+    Args:
+        bubble_data: List of bubble detection dicts with 'bbox' keys
+        original_cv_image: OpenCV image array of the original image
+        upscale_model: Loaded upscaling model
+        device: PyTorch device for model inference
+        mime_type: MIME type for image encoding
+        upscale_method: Method for upscaling - "model", "lanczos", or "none"
+        verbose: Whether to print detailed logging
+
+    Returns:
+        List of bubble dicts with added 'image_b64' and 'mime_type' keys
+        (immutable approach - returns new list without mutating input)
+    """
     cv2_ext = ".png" if mime_type == "image/png" else ".jpg"
 
     prepared_bubbles = []
@@ -1409,21 +2072,31 @@ def prepare_bubble_images_for_translation(
         mask_lookup[b_bbox] = b.get("sam_mask")
 
     if upscale_method == "model":
-        log_message(f"Upscaling {len(bubble_data)} bubble images with 2x-AnimeSharpV4_RCAN", always_print=True)
+        log_message(
+            f"Upscaling {len(bubble_data)} bubble images with 2x-AnimeSharpV4_RCAN",
+            always_print=True,
+        )
     elif upscale_method == "model_lite":
         log_message(
             f"Upscaling {len(bubble_data)} bubble images with 2x-AnimeSharpV4_Fast_RCAN_PU (Lite)",
             always_print=True,
         )
     elif upscale_method == "lanczos":
-        log_message(f"Upscaling {len(bubble_data)} bubble images with LANCZOS", always_print=True)
+        log_message(
+            f"Upscaling {len(bubble_data)} bubble images with LANCZOS",
+            always_print=True,
+        )
     else:
-        log_message(f"Processing {len(bubble_data)} bubble images without upscaling", always_print=True)
+        log_message(
+            f"Processing {len(bubble_data)} bubble images without upscaling",
+            always_print=True,
+        )
 
     for bubble in bubble_data:
         prepared_bubble = bubble.copy()
         x1, y1, x2, y2 = bubble["bbox"]
 
+        # Use the tight bbox of the mask
         _mask = bubble.get("sam_mask")
         _ma = None
         if _mask is not None:
@@ -1442,9 +2115,12 @@ def prepare_bubble_images_for_translation(
 
         bubble_image_cv = original_cv_image[y1:y2, x1:x2].copy()
 
+        # White-out conjoined neighbor text regions visible in this crop
         neighbor_bboxes = bubble.get("conjoined_neighbor_bboxes")
         if whiteout_conjoined_bubbles and neighbor_bboxes:
-            own_mask_crop = _ma[y1:y2, x1:x2] > 0 if (_ma is not None and _ma.ndim == 2) else None
+            own_mask_crop = (
+                _ma[y1:y2, x1:x2] > 0 if (_ma is not None and _ma.ndim == 2) else None
+            )
 
             for nb in neighbor_bboxes:
                 nb_tuple = tuple(int(round(v)) for v in nb)
@@ -1462,13 +2138,20 @@ def prepare_bubble_images_for_translation(
                         else:
                             region_mask = nm_crop
 
+                        # Apply whiteout precisely on neighbor's mask pixels
                         bubble_image_cv[region_mask] = 255
 
         bubble_image_pil = cv2_to_pil(bubble_image_cv)
 
         if upscale_method == "model" or upscale_method == "model_lite":
             final_bubble_pil = process_bubble_image_cached(
-                bubble_image_pil, upscale_model, device, bubble_min_side_pixels, "min", upscale_method, verbose
+                bubble_image_pil,
+                upscale_model,
+                device,
+                bubble_min_side_pixels,
+                "min",
+                upscale_method,
+                verbose,
             )
         elif upscale_method == "lanczos":
             w, h = bubble_image_pil.size
@@ -1493,10 +2176,13 @@ def prepare_bubble_images_for_translation(
                 prepared_bubble["image_b64"] = image_b64
                 prepared_bubble["mime_type"] = mime_type
                 log_message(
-                    f"Bubble {x1},{y1} ({final_bubble_pil.size[0]}x{final_bubble_pil.size[1]})", verbose=verbose
+                    f"Bubble {x1},{y1} ({final_bubble_pil.size[0]}x{final_bubble_pil.size[1]})",
+                    verbose=verbose,
                 )
             else:
-                log_message(f"Failed to encode bubble {bubble['bbox']}", verbose=verbose)
+                log_message(
+                    f"Failed to encode bubble {bubble['bbox']}", verbose=verbose
+                )
                 prepared_bubble["image_b64"] = None
         except Exception as e:
             log_message(f"Error encoding bubble {bubble['bbox']}: {e}", verbose=verbose)

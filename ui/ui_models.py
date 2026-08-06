@@ -60,6 +60,15 @@ class UITranslationProviderSettings:
     openrouter_api_key: Optional[str] = ""
     openai_compatible_url: str = "http://localhost:8080/v1"
     openai_compatible_api_key: Optional[str] = ""
+    # AgentRouter
+    agent_router_api_key: Optional[str] = ""
+    # Notion AI (6 fields — see NOTION_README.md §5)
+    notion_token_v2: Optional[str] = ""
+    notion_space_id: Optional[str] = ""
+    notion_user_id: Optional[str] = ""
+    notion_space_view_id: Optional[str] = ""
+    notion_user_name: str = "user"
+    notion_user_email: Optional[str] = ""
 
 
 @dataclass
@@ -256,6 +265,13 @@ class UIConfigState:
             "openrouter_api_key": self.provider_settings.openrouter_api_key,
             "openai_compatible_url": self.provider_settings.openai_compatible_url,
             "openai_compatible_api_key": self.provider_settings.openai_compatible_api_key,
+            "agent_router_api_key": self.provider_settings.agent_router_api_key,
+            "notion_token_v2": self.provider_settings.notion_token_v2,
+            "notion_space_id": self.provider_settings.notion_space_id,
+            "notion_user_id": self.provider_settings.notion_user_id,
+            "notion_space_view_id": self.provider_settings.notion_space_view_id,
+            "notion_user_name": self.provider_settings.notion_user_name,
+            "notion_user_email": self.provider_settings.notion_user_email,
             "model_name": self.llm_settings.model_name,
             "temperature": self.llm_settings.temperature,
             "top_p": self.llm_settings.top_p,
@@ -545,6 +561,34 @@ class UIConfigState:
                 openai_compatible_api_key=data.get(
                     "openai_compatible_api_key", defaults["openai_compatible_api_key"]
                 ),
+                agent_router_api_key=data.get(
+                    "agent_router_api_key",
+                    defaults.get("agent_router_api_key", ""),
+                ),
+                notion_token_v2=data.get(
+                    "notion_token_v2",
+                    defaults.get("notion_token_v2", ""),
+                ),
+                notion_space_id=data.get(
+                    "notion_space_id",
+                    defaults.get("notion_space_id", ""),
+                ),
+                notion_user_id=data.get(
+                    "notion_user_id",
+                    defaults.get("notion_user_id", ""),
+                ),
+                notion_space_view_id=data.get(
+                    "notion_space_view_id",
+                    defaults.get("notion_space_view_id", ""),
+                ),
+                notion_user_name=data.get(
+                    "notion_user_name",
+                    defaults.get("notion_user_name", "user"),
+                ),
+                notion_user_email=data.get(
+                    "notion_user_email",
+                    defaults.get("notion_user_email", ""),
+                ),
             ),
             llm_settings=UITranslationLLMSettings(
                 model_name=data.get("model_name"),
@@ -753,6 +797,13 @@ def map_ui_to_backend_config(
         openrouter_api_key=ui_state.provider_settings.openrouter_api_key or "",
         openai_compatible_url=ui_state.provider_settings.openai_compatible_url,
         openai_compatible_api_key=ui_state.provider_settings.openai_compatible_api_key,
+        agent_router_api_key=ui_state.provider_settings.agent_router_api_key or "",
+        notion_token_v2=ui_state.provider_settings.notion_token_v2 or "",
+        notion_space_id=ui_state.provider_settings.notion_space_id or "",
+        notion_user_id=ui_state.provider_settings.notion_user_id or "",
+        notion_space_view_id=ui_state.provider_settings.notion_space_view_id or "",
+        notion_user_name=ui_state.provider_settings.notion_user_name or "user",
+        notion_user_email=ui_state.provider_settings.notion_user_email or "",
         model_name=ui_state.llm_settings.model_name or "",
         temperature=ui_state.llm_settings.temperature,
         top_p=ui_state.llm_settings.top_p,

@@ -97,6 +97,66 @@ PROVIDER_MODELS: Dict[str, List[str]] = {
     ],
     "OpenRouter": [],
     "OpenAI-Compatible": [],
+    # AgentRouter — OpenAI-compatible gateway with WAF bypass. Catalog is
+    # curated from the live `/v1/models` snapshot; users can override by
+    # typing a custom model id in the dropdown (allow_custom_value=True).
+    "AgentRouter": [
+        # Anthropic
+        "claude-opus-4-6",
+        "claude-opus-4-5-20250929",
+        "claude-sonnet-4-5-20250929",
+        "claude-sonnet-4-5-20250514",
+        "claude-haiku-4-5-20251001",
+        "claude-3-5-haiku-20241022",
+        # OpenAI
+        "gpt-5",
+        "gpt-4o",
+        "gpt-4o-mini",
+        "gpt-3.5-turbo",
+        # Z.ai
+        "glm-5.1",
+        "glm-4.6",
+        "glm-4.5-air",
+        # DeepSeek
+        "deepseek-v3.2",
+        "deepseek-r1",
+        "deepseek-v2-lite",
+        # Google
+        "gemini-2-0-pro",
+        "gemini-1.5-flash",
+        # Alibaba
+        "qwen3-coder-480b",
+        "qwen2-7b-instruct",
+        # Mistral
+        "mistral-7b-instruct",
+        # Special router model
+        "auto",
+    ],
+    # Notion AI — 22-model dessert-codename router (see NOTION_README.md §6).
+    "Notion AI": [
+        "claude-sonnet4.6",
+        "claude-sonnet5",
+        "claude-opus4.6",
+        "claude-opus4.7",
+        "claude-opus4.8",
+        "claude-opus5",
+        "claude-haiku4.5",
+        "fable-5",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-5.4",
+        "gpt-5.5",
+        "gemini-3.5flash",
+        "gemini-3.1pro",
+        "gemini-3flash",
+        "kimi-2.7",
+        "deepseek-v4pro",
+        "glm-5.2",
+        "grok-4.3",
+        "spacexai-4.5",
+        "grok-build0.1",
+    ],
 }
 
 DEFAULT_PROVIDER = DEFAULT_LLM_PROVIDER
@@ -115,6 +175,15 @@ DEFAULT_SETTINGS = {
     "openrouter_api_key": "",
     "openai_compatible_url": "http://localhost:8080/v1",
     "openai_compatible_api_key": "",
+    # AgentRouter credentials
+    "agent_router_api_key": "",
+    # Notion AI credentials (6 fields — see NOTION_README.md §5)
+    "notion_token_v2": "",
+    "notion_space_id": "",
+    "notion_user_id": "",
+    "notion_space_view_id": "",
+    "notion_user_name": "user",
+    "notion_user_email": "",
     "model_name": (
         PROVIDER_MODELS[DEFAULT_PROVIDER][0]
         if PROVIDER_MODELS[DEFAULT_PROVIDER]
@@ -145,6 +214,16 @@ DEFAULT_SETTINGS = {
         ),
         "OpenRouter": None,
         "OpenAI-Compatible": None,
+        "AgentRouter": (
+            PROVIDER_MODELS["AgentRouter"][0]
+            if PROVIDER_MODELS["AgentRouter"]
+            else None
+        ),
+        "Notion AI": (
+            PROVIDER_MODELS["Notion AI"][0]
+            if PROVIDER_MODELS["Notion AI"]
+            else None
+        ),
     },
     "input_language": "Japanese",
     "output_language": "English",
@@ -285,6 +364,13 @@ CANONICAL_CONFIG_KEY_ORDER: List[str] = [
     "openrouter_api_key",
     "openai_compatible_url",
     "openai_compatible_api_key",
+    "agent_router_api_key",
+    "notion_token_v2",
+    "notion_space_id",
+    "notion_user_id",
+    "notion_space_view_id",
+    "notion_user_name",
+    "notion_user_email",
     # Translation behavior / LLM options
     "input_language",
     "output_language",
@@ -657,6 +743,13 @@ def reset_to_defaults() -> Dict[str, Any]:
             "mimo_api_key",
             "openrouter_api_key",
             "openai_compatible_api_key",
+            "agent_router_api_key",
+            "notion_token_v2",
+            "notion_space_id",
+            "notion_user_id",
+            "notion_space_view_id",
+            "notion_user_name",
+            "notion_user_email",
             "outside_text_huggingface_token",
         ]
         for key in preserved_keys:

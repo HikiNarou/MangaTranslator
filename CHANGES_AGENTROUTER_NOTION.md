@@ -5,7 +5,8 @@ MangaTranslator v1.21.5:
 
 1. **AgentRouter** — `https://agentrouter.org` — OpenAI-compatible gateway
    with WAF bypass.
-2. **Notion AI** — cookie-based, 22-model dessert-codename router.
+2. **Notion AI** — `https://www.notion.so/api/v3/runInferenceTranscript` —
+   cookie-based, 22-model dessert-codename router.
 
 Both providers are integrated end-to-end:
 - Endpoint modules with 10-layer architecture
@@ -282,7 +283,7 @@ and falls back to plain `requests` with a browser fingerprint
 | `NOTION_SPACE_VIEW_ID` | No | For context block |
 | `NOTION_USER_NAME` | No | Default: `"user"` |
 | `NOTION_USER_EMAIL` | No | For context block |
-| `NOTION_URL` | No | Override origin (mirror). |
+| `NOTION_URL` | No | Override origin (mirror). Default: `https://www.notion.so`. |
 | `NOTION_CLIENT_VERSION` | No | Override `notion-client-version` header. |
 | `NOTION_DISABLE_CLOUDSCRAPER` | No | `1` to force-off cloudscraper. |
 | `NOTION_TZ` | No | Timezone for context block. Default: `Asia/Jakarta`. |

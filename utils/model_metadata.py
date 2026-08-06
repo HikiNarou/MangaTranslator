@@ -175,6 +175,20 @@ def get_max_tokens_cap(provider: str, model_name: Optional[str]) -> Optional[int
     elif provider == "Moonshot AI":
         if "kimi-k2." in model_lower:
             return 32768
+    elif provider == "AgentRouter":
+        # AgentRouter passes through to upstream. We cap based on the model
+        # family using the same rules as OpenAI/OpenRouter.
+        if "gpt-4.1" in model_lower:
+            return 32768
+        if "gpt-4o" in model_lower:
+            return 16384
+        if "chat" in model_lower:
+            return 16384
+    elif provider == "Notion AI":
+        # Notion's runInferenceTranscript caps output at ~8192 (workflow) /
+        # ~4096 (markdown-chat). Mirror that here so the UI's max_tokens
+        # slider never exceeds what Notion will accept.
+        return 8192
 
     return None
 
@@ -663,6 +677,82 @@ def is_hy_mt2_model(model_name: Optional[str]) -> bool:
     if not model_name:
         return False
     return "hy-mt2" in model_name.lower()
+
+
+def is_agent_router_reasoning_model(model_name: Optional[str]) -> bool:
+    """Check if an AgentRouter model is reasoning-capable.
+
+    Delegates to the registry in `utils.endpoints.agent_router` so the model
+    list stays in one place (P-12 — single source of truth).
+    """
+    if not model_name:
+        return False
+    # Import lazily to avoid a circular import at module load time.
+    try:
+        from utils.endpoints.agent_router import (
+            is_agent_router_reasoning_model as _impl,
+        )
+
+        return _impl(model_name)
+    except Exception:
+        # Fallback heuristic: treat Claude/GPT-5/o3/DeepSeek-R1/Gemini-2+/GLM-5
+        # as reasoning-capable. Conservative — false-negatives are safe.
+        lm = model_name.lower()
+        if "non-reasoning" in lm or ("chat" in lm and "gpt-5" in lm):
+            return False
+        return any(
+            lm.startswith(p)
+            for p in (
+                "claude-opus-4",
+                "claude-sonnet-4",
+                "claude-haiku-4",
+                "claude-opus-5",
+                "claude-sonnet-5",
+                "claude-fable-5",
+                "gpt-5",
+                "o3",
+                "deepseek-r1",
+                "gemini-2",
+                "gemini-3",
+                "glm-5",
+            )
+        )
+
+
+def is_notion_reasoning_model(model_name: Optional[str]) -> bool:
+    """Check if a Notion AI display-name model is reasoning-capable."""
+    if not model_name:
+        return False
+    try:
+        from utils.endpoints.notion import is_notion_reasoning_model as _impl
+
+        return _impl(model_name)
+    except Exception:
+        return False
+
+
+def notion_model_family_flags(model_name: Optional[str]) -> Dict[str, bool]:
+    """Family flags for a Notion AI model."""
+    if not model_name:
+        return {}
+    try:
+        from utils.endpoints.notion import notion_model_family_flags as _impl
+
+        return _impl(model_name)
+    except Exception:
+        return {}
+
+
+def get_notion_max_tokens_cap(model_name: Optional[str]) -> Optional[int]:
+    """Notion AI max_tokens cap by model (delegated to the endpoint module)."""
+    if not model_name:
+        return None
+    try:
+        from utils.endpoints.notion import get_notion_max_tokens_cap as _impl
+
+        return _impl(model_name)
+    except Exception:
+        return 8192
 
 
 def get_hy_mt2_sampling_defaults(

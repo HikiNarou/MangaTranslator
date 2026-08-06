@@ -20,6 +20,7 @@ from utils.model_metadata import (
     get_gpt5_generation,
     get_hy_mt2_sampling_defaults,
     get_max_tokens_cap,
+    is_agent_router_reasoning_model,
     is_anthropic_model_family,
     is_anthropic_no_sampling_model,
     is_anthropic_reasoning_model,
@@ -38,6 +39,7 @@ from utils.model_metadata import (
     is_mimo_reasoning_model,
     is_moonshot_k3_model,
     is_moonshot_reasoning_model,
+    is_notion_reasoning_model,
     is_openai_compatible_reasoning_model,
     is_openai_model_family,
     is_openai_reasoning_model,
@@ -55,14 +57,25 @@ from .settings_manager import DEFAULT_SETTINGS, PROVIDER_MODELS, get_saved_setti
 
 
 def get_available_providers(ocr_method: str) -> List[str]:
-    """Get list of available providers based on OCR method."""
+    """Get list of available providers based on OCR method.
+
+    For LLM-based OCR (which sends images to the LLM), text-only providers
+    are excluded:
+      - DeepSeek (no vision models in its catalog)
+      - Notion AI (runInferenceTranscript does not accept image input —
+        see NOTION_README.md §7.1)
+    AgentRouter IS allowed because it forwards image_url parts to upstream
+    vision models (Claude Sonnet/Opus, GPT-4o, Gemini) via its OpenAI path.
+    """
     all_providers = list(PROVIDER_MODELS.keys())
 
     if ocr_method in ("manga-ocr", "paddleocr-vl-1.6"):
         return all_providers
     else:
-        # For LLM OCR, exclude text-only providers (DeepSeek)
-        return [p for p in all_providers if p not in ("DeepSeek",)]
+        # For LLM OCR, exclude text-only providers.
+        return [
+            p for p in all_providers if p not in ("DeepSeek", "Notion AI")
+        ]
 
 
 ERROR_PREFIX = "❌ Error: "
@@ -110,6 +123,8 @@ def validate_api_key(api_key: str, provider: str) -> tuple[bool, str]:
         "Xiaomi MiMo": "MIMO_API_KEY",
         "Z.ai": "ZAI_API_KEY",
         "OpenAI-Compatible": "OPENAI_COMPATIBLE_API_KEY",
+        "AgentRouter": "AGENTROUTER_API_KEY",
+        "Notion AI": "NOTION_TOKEN_V2 (and 5 more — see UI)",
     }
     env_var_name = env_var_map.get(provider)
 
@@ -123,13 +138,23 @@ def validate_api_key(api_key: str, provider: str) -> tuple[bool, str]:
             api_key = os.environ.get("SPACEXAI_API_KEY") or os.environ.get(
                 "XAI_API_KEY", ""
             )
+        elif provider == "AgentRouter":
+            api_key = os.environ.get("AGENTROUTER_API_KEY", "")
+        elif provider == "Notion AI":
+            # Notion uses cookie-based auth — `api_key` here is `token_v2`.
+            api_key = os.environ.get("NOTION_TOKEN_V2", "")
         elif env_var_name:
-            api_key = os.environ.get(env_var_name, "")
+            api_key = os.environ.get(env_var_name.split(" ")[0], "")
 
-    if not api_key and provider != "OpenAI-Compatible":
+    if not api_key and provider not in ("OpenAI-Compatible", "Notion AI"):
         return False, f"{provider} API key is required"
     elif not api_key and provider == "OpenAI-Compatible":
         return True, f"{provider} API key is optional and not provided."  # Valid state
+    elif not api_key and provider == "Notion AI":
+        return False, (
+            "Notion token_v2 is required. Extract it from your browser's "
+            "DevTools (F12 → Application → Cookies → https://www.notion.so)."
+        )
 
     if provider == "Google" and not is_valid_google_api_key(api_key):
         return (
@@ -159,6 +184,23 @@ def validate_api_key(api_key: str, provider: str) -> tuple[bool, str]:
             False,
             "Invalid Xiaomi MiMo API key format (should start with 'sk-' or 'tp-')",
         )
+    if provider == "AgentRouter" and not (
+        api_key.startswith("sk-") and len(api_key) >= 16
+    ):
+        return (
+            False,
+            "Invalid AgentRouter API key format (should start with 'sk-'). "
+            "Get one at https://agentrouter.org/console/token",
+        )
+    if provider == "Notion AI":
+        # token_v2 is a JWT-style cookie value; length varies (typically 100+
+        # chars). Just check minimum length.
+        if len(api_key) < 32:
+            return (
+                False,
+                "Notion token_v2 looks too short. Re-extract from F12 → "
+                "Application → Cookies → https://www.notion.so.",
+            )
     # No specific format check for Z.ai or OpenAI-Compatible keys
 
     return True, f"{provider} API key format looks valid"
@@ -341,6 +383,22 @@ def is_reasoning_model(provider: str, model_name: Optional[str]) -> bool:
             return False
     elif provider == "OpenAI-Compatible":
         return is_openai_compatible_reasoning_model(model_name)
+    elif provider == "AgentRouter":
+        try:
+            from utils.endpoints.agent_router import (
+                is_agent_router_reasoning_model as _impl,
+            )
+
+            return _impl(model_name)
+        except Exception:
+            return False
+    elif provider == "Notion AI":
+        try:
+            from utils.endpoints.notion import is_notion_reasoning_model as _impl
+
+            return _impl(model_name)
+        except Exception:
+            return False
     else:
         return False
 
@@ -391,6 +449,12 @@ def get_enable_web_search_label_and_info(provider: str) -> Tuple[str, str]:
         "Xiaomi MiMo": (
             "Use Xiaomi MiMo's web search tool for up-to-date information. "
             "Might improve translation quality. Can be used with 'special instructions' to discover more information."
+        ),
+        "AgentRouter": (
+            "Use upstream model's web search via AgentRouter. Note: web "
+            "search passthrough is unreliable on the WAF-bypass Anthropic "
+            "path; if your Claude model falls back to that path, web search "
+            "may silently no-op."
         ),
     }
 
@@ -691,6 +755,36 @@ def get_reasoning_effort_config(
     elif provider == "OpenAI-Compatible":
         return False, [], None
 
+    elif provider == "AgentRouter":
+        # AgentRouter passes reasoning through to upstream. Use the same
+        # logic as OpenAI/OpenRouter.
+        if not is_agent_router_reasoning_model(model_name):
+            return False, [], None
+        # Claude models on the Anthropic path support "auto" + "none".
+        try:
+            from utils.endpoints.agent_router import is_claude_family
+
+            if is_claude_family(model_name):
+                return True, ["auto", "high", "medium", "low", "none"], "high"
+        except Exception:
+            pass
+        # OpenAI / DeepSeek / Gemini / GLM reasoning models.
+        return True, ["high", "medium", "low", "none"], "high"
+
+    elif provider == "Notion AI":
+        # Notion AI's runInferenceTranscript doesn't expose a discrete
+        # reasoning_effort knob; the model decides internally. We still show
+        # the dropdown for high/none so the user can disable thinking, but
+        # the value is only forwarded to the endpoint module as a hint.
+        try:
+            from utils.endpoints.notion import is_notion_reasoning_model as _impl
+
+            if not _impl(model_name):
+                return False, [], None
+        except Exception:
+            return False, [], None
+        return True, ["high", "medium", "low", "none"], "high"
+
     return False, [], None
 
 
@@ -766,6 +860,16 @@ def _model_disallows_all_sampling_params(
         return is_anthropic_no_sampling_model(model_name)
     if provider == "Moonshot AI":
         return is_moonshot_k3_model(model_name)
+    # AgentRouter: when on the Anthropic path (Claude 4.7+), the same
+    # no-sampling rule applies. Be conservative and mirror it.
+    if provider == "AgentRouter":
+        try:
+            from utils.endpoints.agent_router import is_claude_family
+
+            if is_claude_family(model_name):
+                return is_anthropic_no_sampling_model(model_name)
+        except Exception:
+            pass
     return False
 
 
@@ -803,6 +907,26 @@ def get_sampling_slider_interactivity(
             top_p_interactive = False
         if is_openai_model or is_anthropic_model:
             top_k_interactive = False
+    elif provider == "AgentRouter":
+        # Mirror OpenRouter's behavior since AgentRouter forwards to the
+        # same upstream providers.
+        try:
+            from utils.endpoints.agent_router import (
+                is_claude_family,
+                is_openai_family,
+            )
+
+            if is_claude_family(model_name):
+                top_p_interactive = False
+                top_k_interactive = True  # Anthropic accepts top_k
+            elif is_openai_family(model_name):
+                top_k_interactive = False
+        except Exception:
+            pass
+    elif provider == "Notion AI":
+        # Notion's runInferenceTranscript only honors temperature + top_p;
+        # top_k is silently dropped by the endpoint module.
+        top_k_interactive = False
 
     if _model_disallows_all_sampling_params(provider, model_name):
         temp_interactive = False
@@ -826,6 +950,17 @@ def is_use_custom_sampling_visible(
 
 def get_temperature_max(provider: str, model_name: Optional[str]) -> float:
     if provider == "Anthropic" or is_anthropic_model_family(model_name):
+        return 1.0
+    if provider == "AgentRouter":
+        try:
+            from utils.endpoints.agent_router import is_claude_family
+
+            if is_claude_family(model_name):
+                return 1.0
+        except Exception:
+            pass
+    if provider == "Notion AI":
+        # Notion's runInferenceTranscript clamps temperature to [0, 1].
         return 1.0
     return 2.0
 
@@ -926,6 +1061,16 @@ def update_translation_ui(
     openai_compatible_key_visible_update = gr.update(
         visible=(provider == "OpenAI-Compatible")
     )
+    # AgentRouter — single API key field.
+    agent_router_visible_update = gr.update(visible=(provider == "AgentRouter"))
+    # Notion AI — 6 credential fields, all visible only when Notion AI is
+    # selected. (token_v2 is the "API key" used for validate_api_key.)
+    notion_token_v2_visible_update = gr.update(visible=(provider == "Notion AI"))
+    notion_space_id_visible_update = gr.update(visible=(provider == "Notion AI"))
+    notion_user_id_visible_update = gr.update(visible=(provider == "Notion AI"))
+    notion_space_view_id_visible_update = gr.update(visible=(provider == "Notion AI"))
+    notion_user_name_visible_update = gr.update(visible=(provider == "Notion AI"))
+    notion_user_email_visible_update = gr.update(visible=(provider == "Notion AI"))
     if provider == "OpenRouter" or provider == "OpenAI-Compatible":
         model_update = gr.update(
             value=remembered_model,
@@ -973,7 +1118,12 @@ def update_translation_ui(
         remembered_model
     )
 
-    enable_web_search_visible = provider not in ("OpenAI-Compatible", "DeepSeek")
+    enable_web_search_visible = provider not in (
+        "OpenAI-Compatible",
+        "DeepSeek",
+        "Notion AI",  # Notion's runInferenceTranscript has no web search.
+        "AgentRouter",  # Web search passthrough is unreliable on the WAF path.
+    )
     enable_web_search_label, enable_web_search_info = (
         get_enable_web_search_label_and_info(provider)
     )
@@ -1085,6 +1235,13 @@ def update_translation_ui(
         openrouter_visible_update,
         openai_compatible_url_visible_update,
         openai_compatible_key_visible_update,
+        agent_router_visible_update,
+        notion_token_v2_visible_update,
+        notion_space_id_visible_update,
+        notion_user_id_visible_update,
+        notion_space_view_id_visible_update,
+        notion_user_name_visible_update,
+        notion_user_email_visible_update,
         model_update,
         temp_update,
         top_p_update,
@@ -1171,7 +1328,12 @@ def update_params_for_model(
     )
 
     # Web search checkbox is visible for Google, OpenRouter, OpenAI, Anthropic, and SpaceXAI providers
-    enable_web_search_visible = provider not in ("OpenAI-Compatible", "DeepSeek")
+    enable_web_search_visible = provider not in (
+        "OpenAI-Compatible",
+        "DeepSeek",
+        "Notion AI",  # Notion's runInferenceTranscript has no web search.
+        "AgentRouter",  # Web search passthrough is unreliable on the WAF path.
+    )
 
     enable_web_search_label, enable_web_search_info = (
         get_enable_web_search_label_and_info(provider)
@@ -1553,6 +1715,22 @@ def format_thinking_status(
             thinking_status_str = f" (thinking: {effort})"
         elif is_moonshot_reasoning_model(model_name):
             effort = reasoning_effort or "auto"
+            if effort == "none":
+                thinking_status_str = " (no thinking)"
+            else:
+                thinking_status_str = f" (thinking: {effort})"
+    elif provider == "AgentRouter":
+        # AgentRouter forwards to upstream — show thinking status if the
+        # model is reasoning-capable on either path.
+        if is_agent_router_reasoning_model(model_name):
+            effort = reasoning_effort or "high"
+            if effort == "none":
+                thinking_status_str = " (no thinking)"
+            else:
+                thinking_status_str = f" (thinking: {effort})"
+    elif provider == "Notion AI":
+        if is_notion_reasoning_model(model_name):
+            effort = reasoning_effort or "high"
             if effort == "none":
                 thinking_status_str = " (no thinking)"
             else:

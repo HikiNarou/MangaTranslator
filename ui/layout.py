@@ -887,6 +887,97 @@ def create_layout(
                                 elem_id="openai_compatible_api_key_input",
                                 info="Stored locally. Or set via OPENAI_COMPATIBLE_API_KEY env var.",
                             )
+                            agent_router_api_key = gr.Textbox(
+                                label="AgentRouter API Key",
+                                placeholder="Enter AgentRouter API key (starts with sk-...)",
+                                type="password",
+                                value=saved_settings.get("agent_router_api_key", ""),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "AgentRouter"),
+                                elem_id="agent_router_api_key",
+                                info=(
+                                    "Stored locally. Or set via AGENTROUTER_API_KEY env var. "
+                                    "Get one at https://agentrouter.org/console/token"
+                                ),
+                            )
+                            notion_token_v2 = gr.Textbox(
+                                label="Notion token_v2",
+                                placeholder="Paste the value of the token_v2 cookie",
+                                type="password",
+                                value=saved_settings.get("notion_token_v2", ""),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "Notion AI"),
+                                elem_id="notion_token_v2",
+                                info=(
+                                    "Required. F12 → Application → Cookies → "
+                                    "https://www.notion.so. Or set NOTION_TOKEN_V2 env var."
+                                ),
+                            )
+                            notion_space_id = gr.Textbox(
+                                label="Notion Space ID",
+                                placeholder="Paste the x-notion-space-id header value",
+                                type="text",
+                                value=saved_settings.get("notion_space_id", ""),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "Notion AI"),
+                                elem_id="notion_space_id",
+                                info=(
+                                    "Required. F12 → Network → x-notion-space-id. "
+                                    "Or set NOTION_SPACE_ID env var."
+                                ),
+                            )
+                            notion_user_id = gr.Textbox(
+                                label="Notion User ID",
+                                placeholder="Paste the x-notion-active-user-header value",
+                                type="text",
+                                value=saved_settings.get("notion_user_id", ""),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "Notion AI"),
+                                elem_id="notion_user_id",
+                                info=(
+                                    "Required. F12 → Network → x-notion-active-user-header. "
+                                    "Or set NOTION_USER_ID env var."
+                                ),
+                            )
+                            notion_space_view_id = gr.Textbox(
+                                label="Notion Space View ID (optional)",
+                                placeholder="Paste the space_view_id",
+                                type="text",
+                                value=saved_settings.get("notion_space_view_id", ""),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "Notion AI"),
+                                elem_id="notion_space_view_id",
+                                info=(
+                                    "Optional. Used for context block. "
+                                    "Or set NOTION_SPACE_VIEW_ID env var."
+                                ),
+                            )
+                            notion_user_name = gr.Textbox(
+                                label="Notion User Name (optional)",
+                                placeholder="e.g. alice",
+                                type="text",
+                                value=saved_settings.get("notion_user_name", "user"),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "Notion AI"),
+                                elem_id="notion_user_name",
+                                info=(
+                                    "Optional. Display name sent in transcript. "
+                                    "Or set NOTION_USER_NAME env var."
+                                ),
+                            )
+                            notion_user_email = gr.Textbox(
+                                label="Notion User Email (optional)",
+                                placeholder="e.g. alice@example.com",
+                                type="text",
+                                value=saved_settings.get("notion_user_email", ""),
+                                show_copy_button=False,
+                                visible=(config_initial_provider == "Notion AI"),
+                                elem_id="notion_user_email",
+                                info=(
+                                    "Optional. Email sent in transcript. "
+                                    "Or set NOTION_USER_EMAIL env var."
+                                ),
+                            )
                             config_model_name = gr.Dropdown(
                                 choices=config_initial_models_choices,
                                 label="Model",
@@ -2177,6 +2268,13 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            agent_router_api_key,
+            notion_token_v2,
+            notion_space_id,
+            notion_user_id,
+            notion_space_view_id,
+            notion_user_name,
+            notion_user_email,
             config_model_name,
             temperature,
             top_p,
@@ -2301,6 +2399,13 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            agent_router_api_key,
+            notion_token_v2,
+            notion_space_id,
+            notion_user_id,
+            notion_space_view_id,
+            notion_user_name,
+            notion_user_email,
             config_model_name,
             temperature,
             top_p,
@@ -2426,6 +2531,13 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            agent_router_api_key,
+            notion_token_v2,
+            notion_space_id,
+            notion_user_id,
+            notion_space_view_id,
+            notion_user_name,
+            notion_user_email,
             config_model_name,
             temperature,
             top_p,
@@ -2552,6 +2664,13 @@ def create_layout(
             openrouter_api_key,
             openai_compatible_url_input,
             openai_compatible_api_key_input,
+            agent_router_api_key,
+            notion_token_v2,
+            notion_space_id,
+            notion_user_id,
+            notion_space_view_id,
+            notion_user_name,
+            notion_user_email,
             config_model_name,
             temperature,
             top_p,
@@ -2739,6 +2858,13 @@ def create_layout(
                 openrouter_api_key,
                 openai_compatible_url_input,
                 openai_compatible_api_key_input,
+                agent_router_api_key,
+                notion_token_v2,
+                notion_space_id,
+                notion_user_id,
+                notion_space_view_id,
+                notion_user_name,
+                notion_user_email,
                 config_model_name,
                 temperature,
                 top_p,

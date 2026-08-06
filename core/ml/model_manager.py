@@ -29,6 +29,8 @@ from utils.model_metadata import FLUX_SDCPP_QUANT_FILES
 
 
 class ModelType(Enum):
+    """Enumeration of available model types."""
+
     UPSCALE = "upscale"
     UPSCALE_LITE = "upscale_lite"
     YOLO_SPEECH_BUBBLE = "yolo_speech_bubble"
@@ -53,6 +55,8 @@ class ModelType(Enum):
 
 
 class ModelManager:
+    """Singleton model manager for MangaTranslator."""
+
     _instance = None
     _lock = threading.RLock()
 
@@ -65,49 +69,83 @@ class ModelManager:
         return cls._instance
 
     def __init__(self):
+        """Initialize the model manager (only once due to singleton pattern)."""
         with self._lock:
             if self._initialized:
                 return
+
             self.device = get_best_device()
             self.dtype = get_best_dtype(self.device)
+
+            # Model storage
             self.models = {}
             self.model_paths = self._init_model_paths()
             self.model_urls = self._init_model_urls()
             self.model_hf_repos = self._init_hf_repos()
+
+            # Flux-specific configuration
             self.flux_cache_dir = Path("./models/flux")
             self.hf_token = None
             self.flux_hf_token = None
             self.flux_residual_diff_threshold = 0.15
-            self.sdcpp_server_manager = SDCppServerManager(self.model_paths[ModelType.SDCPP_SERVER])
+            self.sdcpp_server_manager = SDCppServerManager(
+                self.model_paths[ModelType.SDCPP_SERVER]
+            )
+
+            # Serializes Flux pipeline inference across threads (CPU offload is not thread-safe)
             self.flux_inference_lock = threading.Lock()
+
             self._initialized = True
-            log_message(f"Model Manager initialized on device: {self.device}", always_print=True)
+            log_message(
+                f"Model Manager initialized on device: {self.device}", always_print=True
+            )
 
     @staticmethod
     def _flux_sdcpp_base_dir() -> Path:
+        """Base directory for sd.cpp Flux GGUF assets."""
         return Path("./models").resolve() / "flux" / "sdcpp"
 
     def _init_model_paths(self):
+        """Initialize model file paths."""
         model_dir = Path("./models").resolve()
         flux_sdcpp_dir = self._flux_sdcpp_base_dir()
         flux_kontext_sdcpp_dir = flux_sdcpp_dir / "kontext"
         return {
-            ModelType.UPSCALE: (model_dir / "upscale" / "2x-AnimeSharpV4_RCAN.safetensors"),
-            ModelType.UPSCALE_LITE: (model_dir / "upscale" / "2x-AnimeSharpV4_Fast_RCAN_PU.safetensors"),
-            ModelType.YOLO_SPEECH_BUBBLE: (model_dir / "yolo" / "yolov8m_seg-speech-bubble.pt"),
-            ModelType.YOLO_SPEECH_BUBBLE_2: (model_dir / "yolo" / "manga109-segmentation-bubble.pt"),
-            ModelType.RTDETR_CONJOINED_BUBBLE: (model_dir / "rtdetr" / "comic-text-and-bubble-detector"),
+            ModelType.UPSCALE: (
+                model_dir / "upscale" / "2x-AnimeSharpV4_RCAN.safetensors"
+            ),
+            ModelType.UPSCALE_LITE: (
+                model_dir / "upscale" / "2x-AnimeSharpV4_Fast_RCAN_PU.safetensors"
+            ),
+            ModelType.YOLO_SPEECH_BUBBLE: (
+                model_dir / "yolo" / "yolov8m_seg-speech-bubble.pt"
+            ),
+            ModelType.YOLO_SPEECH_BUBBLE_2: (
+                model_dir / "yolo" / "manga109-segmentation-bubble.pt"
+            ),
+            ModelType.RTDETR_CONJOINED_BUBBLE: (
+                model_dir / "rtdetr" / "comic-text-and-bubble-detector"
+            ),
             ModelType.YOLO_OSBTEXT: (model_dir / "yolo" / "animetext_yolov12x.pt"),
-            ModelType.YOLO_PANEL: (model_dir / "yolo" / "manga109_v2023.12.07_l_yolov11.pt"),
+            ModelType.YOLO_PANEL: (
+                model_dir / "yolo" / "manga109_v2023.12.07_l_yolov11.pt"
+            ),
             ModelType.MANGA_OCR: (model_dir / "manga-ocr-base"),
             ModelType.PADDLE_OCR_VL: (model_dir / "paddleocr-vl-1.6"),
-            ModelType.SDCPP_SERVER: (model_dir / "sdcpp" / SDCppServerManager.RELEASE_TAG),
+            ModelType.SDCPP_SERVER: (
+                model_dir / "sdcpp" / SDCppServerManager.RELEASE_TAG
+            ),
             ModelType.FLUX_KLEIN_SDCPP_VAE: (flux_sdcpp_dir / "flux2-vae.safetensors"),
-            ModelType.FLUX_KONTEXT_SDCPP_CLIP_L: (flux_kontext_sdcpp_dir / "clip_l.safetensors"),
-            ModelType.FLUX_KONTEXT_SDCPP_VAE: (flux_kontext_sdcpp_dir / "ae.safetensors"),
+            ModelType.FLUX_KONTEXT_SDCPP_CLIP_L: (
+                flux_kontext_sdcpp_dir / "clip_l.safetensors"
+            ),
+            ModelType.FLUX_KONTEXT_SDCPP_VAE: (
+                flux_kontext_sdcpp_dir / "ae.safetensors"
+            ),
         }
 
     def _init_model_urls(self):
+        """Initialize model download URLs."""
         return {
             ModelType.UPSCALE: (
                 "https://huggingface.co/Kim2091/2x-AnimeSharpV4/resolve/main/"
@@ -122,7 +160,8 @@ class ModelManager:
                 "split_files/vae/flux2-vae.safetensors"
             ),
             ModelType.FLUX_KONTEXT_SDCPP_CLIP_L: (
-                "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors"
+                "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/"
+                "clip_l.safetensors"
             ),
             ModelType.FLUX_KONTEXT_SDCPP_VAE: (
                 "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/"
@@ -131,35 +170,74 @@ class ModelManager:
         }
 
     def _init_hf_repos(self):
+        """Initialize Hugging Face repository information."""
         repos = {
-            ModelType.UPSCALE: {"repo_id": "Kim2091/2x-AnimeSharpV4", "filename": "2x-AnimeSharpV4_RCAN.safetensors"},
+            ModelType.UPSCALE: {
+                "repo_id": "Kim2091/2x-AnimeSharpV4",
+                "filename": "2x-AnimeSharpV4_RCAN.safetensors",
+            },
             ModelType.UPSCALE_LITE: {
                 "repo_id": "Kim2091/2x-AnimeSharpV4",
                 "filename": "2x-AnimeSharpV4_Fast_RCAN_PU.safetensors",
             },
-            ModelType.YOLO_SPEECH_BUBBLE: {"repo_id": "kitsumed/yolov8m_seg-speech-bubble", "filename": "model.pt"},
+            ModelType.YOLO_SPEECH_BUBBLE: {
+                "repo_id": "kitsumed/yolov8m_seg-speech-bubble",
+                "filename": "model.pt",
+            },
             ModelType.YOLO_SPEECH_BUBBLE_2: {
                 "repo_id": "huyvux3005/manga109-segmentation-bubble",
                 "filename": "best.pt",
             },
-            ModelType.RTDETR_CONJOINED_BUBBLE: {"repo_id": "ogkalu/comic-text-and-bubble-detector"},
-            ModelType.YOLO_OSBTEXT: {"repo_id": "deepghs/AnimeText_yolo", "filename": "yolo12x_animetext/model.pt"},
-            ModelType.YOLO_PANEL: {"repo_id": "deepghs/manga109_yolo", "filename": "v2023.12.07_l_yv11/model.pt"},
-            ModelType.SAM2: {"repo_id": "facebook/sam2.1-hiera-large"},
-            ModelType.SAM3: {"repo_id": "facebook/sam3", "requires_token": True},
-            ModelType.FLUX_PIPELINE: {"repo_id": "black-forest-labs/FLUX.1-Kontext-dev", "filename": None},
+            ModelType.RTDETR_CONJOINED_BUBBLE: {
+                "repo_id": "ogkalu/comic-text-and-bubble-detector",
+            },
+            ModelType.YOLO_OSBTEXT: {
+                "repo_id": "deepghs/AnimeText_yolo",
+                "filename": "yolo12x_animetext/model.pt",
+            },
+            ModelType.YOLO_PANEL: {
+                "repo_id": "deepghs/manga109_yolo",
+                "filename": "v2023.12.07_l_yv11/model.pt",
+            },
+            ModelType.SAM2: {
+                "repo_id": "facebook/sam2.1-hiera-large",
+            },
+            ModelType.SAM3: {
+                "repo_id": "facebook/sam3",
+                "requires_token": True,
+            },
+            ModelType.FLUX_PIPELINE: {
+                "repo_id": "black-forest-labs/FLUX.1-Kontext-dev",
+                "filename": None,  # Pipeline loaded via from_pretrained
+            },
         }
 
-        repos[ModelType.FLUX_TRANSFORMER] = {"repo_id": "nunchaku-tech/nunchaku-flux.1-kontext-dev", "filename": None}
+        repos[ModelType.FLUX_TRANSFORMER] = {
+            "repo_id": "nunchaku-tech/nunchaku-flux.1-kontext-dev",
+            "filename": None,  # Will be constructed dynamically in load_flux_models()
+        }
         repos[ModelType.FLUX_TEXT_ENCODER] = {
             "repo_id": "nunchaku-tech/nunchaku-t5",
             "filename": "awq-int4-flux.1-t5xxl.safetensors",
         }
-        repos[ModelType.MANGA_OCR] = {"repo_id": "kha-white/manga-ocr-base", "revision": "refs/pr/4"}
-        repos[ModelType.PADDLE_OCR_VL] = {"repo_id": "PaddlePaddle/PaddleOCR-VL-1.6"}
-        repos[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE] = {"repo_id": "Disty0/FLUX.1-Kontext-dev-SDNQ-uint4-svd-r32"}
-        repos[ModelType.FLUX_KLEIN_9B_PIPELINE] = {"repo_id": "Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32"}
-        repos[ModelType.FLUX_KLEIN_4B_PIPELINE] = {"repo_id": "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic"}
+        repos[ModelType.MANGA_OCR] = {
+            "repo_id": "kha-white/manga-ocr-base",
+            "revision": "refs/pr/4",
+        }
+        repos[ModelType.PADDLE_OCR_VL] = {
+            "repo_id": "PaddlePaddle/PaddleOCR-VL-1.6",
+        }
+        # Flux.1 Kontext SDNQ (cross-platform, no token required)
+        repos[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE] = {
+            "repo_id": "Disty0/FLUX.1-Kontext-dev-SDNQ-uint4-svd-r32",
+        }
+        # Flux.2 Klein models (SDNQ quantized, public)
+        repos[ModelType.FLUX_KLEIN_9B_PIPELINE] = {
+            "repo_id": "Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32",
+        }
+        repos[ModelType.FLUX_KLEIN_4B_PIPELINE] = {
+            "repo_id": "Disty0/FLUX.2-klein-4B-SDNQ-4bit-dynamic",
+        }
         repos[ModelType.FLUX_KLEIN_SDCPP_VAE] = {
             "repo_id": "Comfy-Org/flux2-dev",
             "filename": "split_files/vae/flux2-vae.safetensors",
@@ -180,6 +258,13 @@ class ModelManager:
             os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
 
     def _ensure_file(self, path: Path, url: str, verbose: bool = False) -> None:
+        """Download file from URL if it doesn't exist.
+
+        Args:
+            path: Path where file should be saved
+            url: URL to download from
+            verbose: Whether to print verbose logging
+        """
         if path.exists():
             return
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,7 +292,8 @@ class ModelManager:
                             )
                         else:
                             log_message(
-                                f"  - {path.name}: {downloaded / (1024**2):.1f} MiB", always_print=True
+                                f"  - {path.name}: {downloaded / (1024**2):.1f} MiB",
+                                always_print=True,
                             )
                         last_log = now
             log_message(f"Downloaded {path.name} successfully.", always_print=True)
@@ -226,19 +312,25 @@ class ModelManager:
         ):
             try:
                 path.rmdir()
-                log_message(f"Removed empty download directory {path}.", verbose=verbose)
+                log_message(
+                    f"Removed empty download directory {path}.", verbose=verbose
+                )
             except OSError:
                 pass
 
-    def _flux_sdcpp_quant_asset(self, model_key: str, asset_key: str, quant: str) -> dict:
+    def _flux_sdcpp_quant_asset(
+        self, model_key: str, asset_key: str, quant: str
+    ) -> dict:
         quant_spec = FLUX_SDCPP_QUANT_FILES[model_key][asset_key]
         selected_quant = quant or quant_spec["default"]
         filenames = quant_spec["filenames"]
         if selected_quant not in filenames:
             options = ", ".join(filenames)
             raise ModelError(
-                f"Invalid sd.cpp quant '{selected_quant}' for {model_key} {asset_key}. Choose one of: {options}."
+                f"Invalid sd.cpp quant '{selected_quant}' for {model_key} "
+                f"{asset_key}. Choose one of: {options}."
             )
+
         base_dir = self._flux_sdcpp_base_dir()
         if quant_spec.get("subdir"):
             base_dir = base_dir / quant_spec["subdir"]
@@ -251,24 +343,40 @@ class ModelManager:
         }
 
     def _flux_sdcpp_asset_spec(
-        self, model_key: str, diffusion_quant: str = "", text_encoder_quant: str = ""
+        self,
+        model_key: str,
+        diffusion_quant: str = "",
+        text_encoder_quant: str = "",
     ) -> dict:
         specs = {
             "flux_klein_4b": {
                 "label": "Flux.2 Klein 4B",
-                "quant_models": {"diffusion_model": diffusion_quant, "llm": text_encoder_quant},
-                "fixed_model_types": {"vae": ModelType.FLUX_KLEIN_SDCPP_VAE},
+                "quant_models": {
+                    "diffusion_model": diffusion_quant,
+                    "llm": text_encoder_quant,
+                },
+                "fixed_model_types": {
+                    "vae": ModelType.FLUX_KLEIN_SDCPP_VAE,
+                },
                 "server_args": ("--llm", "llm"),
             },
             "flux_klein_9b": {
                 "label": "Flux.2 Klein 9B",
-                "quant_models": {"diffusion_model": diffusion_quant, "llm": text_encoder_quant},
-                "fixed_model_types": {"vae": ModelType.FLUX_KLEIN_SDCPP_VAE},
+                "quant_models": {
+                    "diffusion_model": diffusion_quant,
+                    "llm": text_encoder_quant,
+                },
+                "fixed_model_types": {
+                    "vae": ModelType.FLUX_KLEIN_SDCPP_VAE,
+                },
                 "server_args": ("--llm", "llm"),
             },
             "flux_kontext": {
                 "label": "Flux.1 Kontext",
-                "quant_models": {"diffusion_model": diffusion_quant, "t5xxl": text_encoder_quant},
+                "quant_models": {
+                    "diffusion_model": diffusion_quant,
+                    "t5xxl": text_encoder_quant,
+                },
                 "fixed_model_types": {
                     "clip_l": ModelType.FLUX_KONTEXT_SDCPP_CLIP_L,
                     "vae": ModelType.FLUX_KONTEXT_SDCPP_VAE,
@@ -280,23 +388,39 @@ class ModelManager:
             raise ModelError(f"Unknown sd.cpp Flux model key: {model_key}")
         spec = specs[model_key]
         spec["quant_assets"] = {
-            key: self._flux_sdcpp_quant_asset(model_key, key, quant) for key, quant in spec["quant_models"].items()
+            key: self._flux_sdcpp_quant_asset(model_key, key, quant)
+            for key, quant in spec["quant_models"].items()
         }
         return spec
 
     def ensure_flux_sdcpp_assets(
-        self, model_key: str = "flux_klein_4b", diffusion_quant: str = "", text_encoder_quant: str = "",
+        self,
+        model_key: str = "flux_klein_4b",
+        diffusion_quant: str = "",
+        text_encoder_quant: str = "",
         verbose: bool = False,
     ) -> dict:
+        """Ensure sd.cpp server and Flux GGUF assets are available."""
         with self._lock:
             spec = self._flux_sdcpp_asset_spec(
-                model_key, diffusion_quant=diffusion_quant, text_encoder_quant=text_encoder_quant
+                model_key,
+                diffusion_quant=diffusion_quant,
+                text_encoder_quant=text_encoder_quant,
             )
-            quant_label = "/".join(asset["quant"] for asset in spec["quant_assets"].values())
-            server_quant_key = "-".join(asset["quant"] for asset in spec["quant_assets"].values())
-            log_message(f"Preparing {spec['label']} sd.cpp assets ({quant_label})...", verbose=verbose)
+            quant_label = "/".join(
+                asset["quant"] for asset in spec["quant_assets"].values()
+            )
+            server_quant_key = "-".join(
+                asset["quant"] for asset in spec["quant_assets"].values()
+            )
+            log_message(
+                f"Preparing {spec['label']} sd.cpp assets ({quant_label})...",
+                verbose=verbose,
+            )
             assets = {
-                "executable": self.sdcpp_server_manager.ensure_server_executable(verbose=verbose),
+                "executable": self.sdcpp_server_manager.ensure_server_executable(
+                    verbose=verbose
+                ),
                 "model_key": model_key,
                 "label": spec["label"],
                 "server_args": spec["server_args"],
@@ -305,25 +429,48 @@ class ModelManager:
             for key, asset in spec["quant_assets"].items():
                 assets[key] = asset["path"]
                 self._ensure_hf_file(
-                    asset["repo_id"], asset["filename"], assets[key], token=self.flux_hf_token, verbose=verbose
+                    asset["repo_id"],
+                    asset["filename"],
+                    assets[key],
+                    token=self.flux_hf_token,
+                    verbose=verbose,
                 )
+
             for key, model_type in spec["fixed_model_types"].items():
                 assets[key] = self.model_paths[model_type]
                 hf_info = self.model_hf_repos[model_type]
                 self._ensure_hf_file(
-                    hf_info["repo_id"], hf_info["filename"], assets[key], token=self.flux_hf_token, verbose=verbose
+                    hf_info["repo_id"],
+                    hf_info["filename"],
+                    assets[key],
+                    token=self.flux_hf_token,
+                    verbose=verbose,
                 )
+
             return assets
 
     def ensure_flux_sdcpp_server(
-        self, model_key: str = "flux_klein_4b", cache_mode: str = "none", diffusion_quant: str = "",
-        text_encoder_quant: str = "", num_inference_steps: int = 4, verbose: bool = False,
+        self,
+        model_key: str = "flux_klein_4b",
+        cache_mode: str = "none",
+        diffusion_quant: str = "",
+        text_encoder_quant: str = "",
+        num_inference_steps: int = 4,
+        verbose: bool = False,
     ) -> dict:
+        """Start or reuse a persistent sd.cpp server for a Flux model."""
         assets = self.ensure_flux_sdcpp_assets(
-            model_key, diffusion_quant=diffusion_quant, text_encoder_quant=text_encoder_quant, verbose=verbose
+            model_key,
+            diffusion_quant=diffusion_quant,
+            text_encoder_quant=text_encoder_quant,
+            verbose=verbose,
         )
         return self.sdcpp_server_manager.ensure_flux_server(
-            model_key, assets, cache_mode=cache_mode, num_inference_steps=num_inference_steps, verbose=verbose
+            model_key,
+            assets,
+            cache_mode=cache_mode,
+            num_inference_steps=num_inference_steps,
+            verbose=verbose,
         )
 
     def shutdown_sdcpp_server(self, model_key: str, verbose: bool = False) -> None:
@@ -335,19 +482,39 @@ class ModelManager:
             self.sdcpp_server_manager.shutdown_servers(verbose=verbose)
 
     def _ensure_hf_file(
-        self, repo_id: str, filename: str, target: Path, token: Optional[str] = None, verbose: bool = False,
+        self,
+        repo_id: str,
+        filename: str,
+        target: Path,
+        token: Optional[str] = None,
+        verbose: bool = False,
     ) -> Path:
+        """Download file from Hugging Face if it doesn't exist.
+
+        Args:
+            repo_id: Hugging Face repository ID
+            filename: Name of file to download
+            target: Path where file should be saved
+            token: Optional Hugging Face token
+            verbose: Whether to print verbose logging
+        """
         if target.exists():
             self._remove_empty_child_dirs(target.parent, verbose=verbose)
             return target
         target.parent.mkdir(parents=True, exist_ok=True)
-        log_message(f"Downloading {target.name} from Hugging Face ({repo_id})...", verbose=verbose)
+        log_message(
+            f"Downloading {target.name} from Hugging Face ({repo_id})...",
+            verbose=verbose,
+        )
         self._enable_hf_xet_high_performance()
         effective_token = token or self.hf_token or os.environ.get("HF_TOKEN")
         if effective_token:
             os.environ["HF_TOKEN"] = effective_token
         downloaded = hf_hub_download(
-            repo_id=repo_id, filename=filename, local_dir=str(target.parent), token=effective_token
+            repo_id=repo_id,
+            filename=filename,
+            local_dir=str(target.parent),
+            token=effective_token,
         )
         downloaded_path = Path(downloaded)
         if downloaded_path != target:
@@ -359,14 +526,32 @@ class ModelManager:
                     downloaded_path.unlink()
                 except Exception:
                     pass
+
             self._remove_empty_child_dirs(target.parent, verbose=verbose)
         log_message(f"Downloaded {target.name} successfully.", verbose=verbose)
         return target
 
     def _ensure_hf_repo(
-        self, repo_id: str, target_dir: Path, token: Optional[str] = None, revision: Optional[str] = None,
+        self,
+        repo_id: str,
+        target_dir: Path,
+        token: Optional[str] = None,
+        revision: Optional[str] = None,
         verbose: bool = False,
     ) -> Path:
+        """Download entire repository from Hugging Face if it doesn't exist.
+
+        Args:
+            repo_id: Hugging Face repository ID
+            target_dir: Directory where repository should be saved
+            token: Optional Hugging Face token
+            revision: Optional git revision (branch, tag, commit hash)
+            verbose: Whether to print verbose logging
+
+        Returns:
+            Path to the downloaded repository directory
+        """
+        # Check for safetensors for transformers v5+
         safetensors_file = target_dir / "model.safetensors"
         bin_file = target_dir / "pytorch_model.bin"
 
@@ -395,19 +580,28 @@ class ModelManager:
         if effective_token:
             os.environ["HF_TOKEN"] = effective_token
         try:
-            snapshot_download(repo_id=repo_id, local_dir=str(target_dir), token=effective_token, revision=revision)
-            log_message(f"Downloaded repository {repo_id} successfully.", verbose=verbose)
+            snapshot_download(
+                repo_id=repo_id,
+                local_dir=str(target_dir),
+                token=effective_token,
+                revision=revision,
+            )
+            log_message(
+                f"Downloaded repository {repo_id} successfully.", verbose=verbose
+            )
         except Exception as e:
             if target_dir.exists():
                 models_dir = Path("./models").resolve()
                 target_resolved = target_dir.resolve()
                 try:
                     target_resolved.relative_to(models_dir)
+                    # Safe to delete
                     try:
                         shutil.rmtree(target_dir)
                     except Exception:
                         pass
                 except ValueError:
+                    # target_dir is not within models/, skip deletion for safety
                     log_message(
                         f"Warning: Skipping deletion of {target_dir} as it is outside models/ directory",
                         always_print=True,
@@ -416,20 +610,33 @@ class ModelManager:
         return target_dir
 
     def is_loaded(self, model_type: ModelType) -> bool:
+        """Check if a model is currently loaded."""
         with self._lock:
             return model_type in self.models and self.models[model_type] is not None
 
     def load_upscale(self, verbose: bool = False):
+        """Load upscale model (AnimeSharpV4 RCAN)."""
         with self._lock:
             if self.is_loaded(ModelType.UPSCALE):
                 return self.models[ModelType.UPSCALE]
-            log_message("Loading upscale model (2x-AnimeSharpV4_RCAN)...", verbose=verbose)
+
+            log_message(
+                "Loading upscale model (2x-AnimeSharpV4_RCAN)...", verbose=verbose
+            )
             path = self.model_paths[ModelType.UPSCALE]
+
+            # Try HF download first, fallback to direct URL
             try:
                 hf_info = self.model_hf_repos[ModelType.UPSCALE]
-                self._ensure_hf_file(hf_info["repo_id"], hf_info["filename"], path, verbose=verbose)
+                self._ensure_hf_file(
+                    hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
+                )
             except Exception:
-                self._ensure_file(path, self.model_urls[ModelType.UPSCALE], verbose=verbose)
+                self._ensure_file(
+                    path, self.model_urls[ModelType.UPSCALE], verbose=verbose
+                )
+
+            # Load model
             if path.suffix == ".safetensors":
                 from safetensors import safe_open
 
@@ -438,23 +645,41 @@ class ModelManager:
                     for key in f.keys():
                         state_dict[key] = f.get_tensor(key)
             else:
-                state_dict = torch.load(path, map_location=self.device, weights_only=False)
-            model = ModelLoader().load_from_state_dict(state_dict).to(self.device).eval()
+                state_dict = torch.load(
+                    path, map_location=self.device, weights_only=False
+                )
+
+            model = (
+                ModelLoader().load_from_state_dict(state_dict).to(self.device).eval()
+            )
             self.models[ModelType.UPSCALE] = model
             log_message("Upscale model loaded.", verbose=verbose)
             return model
 
     def load_upscale_lite(self, verbose: bool = False):
+        """Load upscale lite model (AnimeSharpV4 Fast RCAN PU)."""
         with self._lock:
             if self.is_loaded(ModelType.UPSCALE_LITE):
                 return self.models[ModelType.UPSCALE_LITE]
-            log_message("Loading upscale lite model (2x-AnimeSharpV4_Fast_RCAN_PU)...", verbose=verbose)
+
+            log_message(
+                "Loading upscale lite model (2x-AnimeSharpV4_Fast_RCAN_PU)...",
+                verbose=verbose,
+            )
             path = self.model_paths[ModelType.UPSCALE_LITE]
+
+            # Try HF download first, fallback to direct URL
             try:
                 hf_info = self.model_hf_repos[ModelType.UPSCALE_LITE]
-                self._ensure_hf_file(hf_info["repo_id"], hf_info["filename"], path, verbose=verbose)
+                self._ensure_hf_file(
+                    hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
+                )
             except Exception:
-                self._ensure_file(path, self.model_urls[ModelType.UPSCALE_LITE], verbose=verbose)
+                self._ensure_file(
+                    path, self.model_urls[ModelType.UPSCALE_LITE], verbose=verbose
+                )
+
+            # Load model
             if path.suffix == ".safetensors":
                 from safetensors import safe_open
 
@@ -463,13 +688,19 @@ class ModelManager:
                     for key in f.keys():
                         state_dict[key] = f.get_tensor(key)
             else:
-                state_dict = torch.load(path, map_location=self.device, weights_only=False)
-            model = ModelLoader().load_from_state_dict(state_dict).to(self.device).eval()
+                state_dict = torch.load(
+                    path, map_location=self.device, weights_only=False
+                )
+
+            model = (
+                ModelLoader().load_from_state_dict(state_dict).to(self.device).eval()
+            )
             self.models[ModelType.UPSCALE_LITE] = model
             log_message("Upscale lite model loaded.", verbose=verbose)
             return model
 
     def _resolve_speech_bubble_model_type(self, model_path: Optional[str]) -> ModelType:
+        """Determine which speech bubble model type a path corresponds to."""
         if model_path is None:
             return ModelType.YOLO_SPEECH_BUBBLE
         p = Path(model_path)
@@ -477,83 +708,167 @@ class ModelManager:
             return ModelType.YOLO_SPEECH_BUBBLE_2
         return ModelType.YOLO_SPEECH_BUBBLE
 
-    def load_yolo_speech_bubble(self, model_path: Optional[str] = None, verbose: bool = False):
+    def load_yolo_speech_bubble(
+        self, model_path: Optional[str] = None, verbose: bool = False
+    ):
+        """Load YOLO model for speech bubble detection.
+
+        Args:
+            model_path: Optional custom path to YOLO model. If None, uses default.
+            verbose: Whether to print verbose logging
+        """
         with self._lock:
             model_type = self._resolve_speech_bubble_model_type(model_path)
+
             if self.is_loaded(model_type):
                 return self.models[model_type]
-            log_message("Loading YOLO speech bubble detection model...", verbose=verbose)
-            path = self.model_paths[model_type] if model_path is None else Path(model_path)
+
+            log_message(
+                "Loading YOLO speech bubble detection model...", verbose=verbose
+            )
+
+            path = (
+                self.model_paths[model_type] if model_path is None else Path(model_path)
+            )
+
             if path == self.model_paths[model_type]:
                 hf_info = self.model_hf_repos[model_type]
-                self._ensure_hf_file(hf_info["repo_id"], hf_info["filename"], path, verbose=verbose)
+                self._ensure_hf_file(
+                    hf_info["repo_id"], hf_info["filename"], path, verbose=verbose
+                )
+
             model = YOLO(str(path))
             self.models[model_type] = model
             log_message("YOLO model loaded.", verbose=verbose)
             return model
 
     def load_rtdetr_conjoined_bubble(self, verbose: bool = False):
+        """Load RT-DETR-v2 model for conjoined/fallback bubble detection.
+
+        Returns a YOLO-compatible adapter exposing ``.names`` and a callable
+        predict API used by the detection pipeline.
+        """
         with self._lock:
             if self.is_loaded(ModelType.RTDETR_CONJOINED_BUBBLE):
                 return self.models[ModelType.RTDETR_CONJOINED_BUBBLE]
-            log_message("Loading RT-DETR conjoined bubble detection model...", verbose=verbose)
+
+            log_message(
+                "Loading RT-DETR conjoined bubble detection model...", verbose=verbose
+            )
             path = self.model_paths[ModelType.RTDETR_CONJOINED_BUBBLE]
             hf_info = self.model_hf_repos[ModelType.RTDETR_CONJOINED_BUBBLE]
             self._ensure_hf_repo(hf_info["repo_id"], path, verbose=verbose)
+
             try:
                 processor = RTDetrImageProcessor.from_pretrained(str(path))
                 model = RTDetrV2ForObjectDetection.from_pretrained(str(path))
                 model.to(self.device)
                 model.eval()
                 adapter = RTDetrYOLOAdapter(
-                    model=model, processor=processor, device=self.device,
+                    model=model,
+                    processor=processor,
+                    device=self.device,
                     names=getattr(model.config, "id2label", None),
                 )
             except Exception as e:
                 raise ModelError(f"Failed to load RT-DETR conjoined model: {e}") from e
+
             self.models[ModelType.RTDETR_CONJOINED_BUBBLE] = adapter
             log_message("RT-DETR conjoined bubble model loaded.", verbose=verbose)
             return adapter
 
     def load_yolo_osbtext(self, token: Optional[str] = None, verbose: bool = False):
+        """Load YOLO model for outside text detection.
+
+        Args:
+            token: Hugging Face token for gated repo access.
+            verbose: Whether to print verbose logging
+        """
         with self._lock:
             if self.is_loaded(ModelType.YOLO_OSBTEXT):
                 return self.models[ModelType.YOLO_OSBTEXT]
+
             log_message("Loading YOLO OSB Text detection model...", verbose=verbose)
+
             path = self.model_paths[ModelType.YOLO_OSBTEXT]
             hf_info = self.model_hf_repos[ModelType.YOLO_OSBTEXT]
-            self._ensure_hf_file(hf_info["repo_id"], hf_info["filename"], path, token=token, verbose=verbose)
+
+            self._ensure_hf_file(
+                hf_info["repo_id"],
+                hf_info["filename"],
+                path,
+                token=token,
+                verbose=verbose,
+            )
+
             model = YOLO(str(path))
             self.models[ModelType.YOLO_OSBTEXT] = model
             log_message("YOLO OSB Text model loaded.", verbose=verbose)
             return model
 
     def load_yolo_panel(self, verbose: bool = False):
+        """Load YOLO model for panel detection.
+
+        Args:
+            verbose: Whether to print verbose logging
+        """
         with self._lock:
             if self.is_loaded(ModelType.YOLO_PANEL):
                 return self.models[ModelType.YOLO_PANEL]
+
             log_message("Loading YOLO panel detection model...", verbose=verbose)
             path = self.model_paths[ModelType.YOLO_PANEL]
             hf_info = self.model_hf_repos[ModelType.YOLO_PANEL]
-            self._ensure_hf_file(hf_info["repo_id"], hf_info["filename"], path, verbose=verbose)
+
+            self._ensure_hf_file(
+                hf_info["repo_id"],
+                hf_info["filename"],
+                path,
+                verbose=verbose,
+            )
+
             model = YOLO(str(path))
             self.models[ModelType.YOLO_PANEL] = model
             log_message("YOLO panel model loaded.", verbose=verbose)
             return model
 
     def load_manga_ocr(self, verbose: bool = False) -> Path:
+        """Ensure manga-ocr model repository is downloaded.
+
+        Args:
+            verbose: Whether to print verbose logging
+
+        Returns:
+            Path to the downloaded manga-ocr model directory
+        """
         with self._lock:
             model_path = self.model_paths[ModelType.MANGA_OCR]
             hf_info = self.model_hf_repos[ModelType.MANGA_OCR]
-            self._ensure_hf_repo(hf_info["repo_id"], model_path, revision=hf_info.get("revision"), verbose=verbose)
+            self._ensure_hf_repo(
+                hf_info["repo_id"],
+                model_path,
+                revision=hf_info.get("revision"),
+                verbose=verbose,
+            )
             log_message("manga-ocr model repository ready.", verbose=verbose)
             return model_path
 
     def get_manga_ocr(self, verbose: bool = False):
+        """Get manga-ocr instance, loading it if necessary.
+
+        Args:
+            verbose: Whether to print verbose logging
+
+        Returns:
+            MangaOcr instance
+        """
         with self._lock:
             if self.is_loaded(ModelType.MANGA_OCR):
                 return self.models[ModelType.MANGA_OCR]
+
             log_message("Initializing manga-ocr...", verbose=verbose)
+
+            # Fix for MeCab/Fugashi on non-Windows systems
             try:
                 import os
 
@@ -561,19 +876,26 @@ class ModelManager:
 
                 os.environ["MECABRC"] = os.path.join(unidic_lite.DICDIR, "mecabrc")
             except ImportError:
-                log_message("Warning: unidic_lite not found, skipping MeCab fix", verbose=verbose)
+                log_message(
+                    "Warning: unidic_lite not found, skipping MeCab fix",
+                    verbose=verbose,
+                )
             except Exception as e:
                 log_message(f"Warning: Failed to apply MeCab fix: {e}", verbose=verbose)
 
             from manga_ocr import MangaOcr
             from transformers import logging as transformers_logging
 
+            # Ensure model is downloaded
             model_path = self.load_manga_ocr(verbose=verbose)
 
+            # Suppress loading warnings (specifically for position_ids mismatch in transformers v5)
             previous_level = transformers_logging.get_verbosity()
             transformers_logging.set_verbosity_error()
             try:
-                manga_ocr_instance = MangaOcr(pretrained_model_name_or_path=str(model_path))
+                manga_ocr_instance = MangaOcr(
+                    pretrained_model_name_or_path=str(model_path)
+                )
             finally:
                 transformers_logging.set_verbosity(previous_level)
 
@@ -582,24 +904,55 @@ class ModelManager:
             return manga_ocr_instance
 
     def load_paddle_ocr_vl(self, verbose: bool = False) -> Path:
+        """Ensure PaddleOCR-VL-1.6 model repository is downloaded.
+
+        Args:
+            verbose: Whether to print verbose logging
+
+        Returns:
+            Path to the downloaded PaddleOCR-VL-1.6 model directory
+        """
         with self._lock:
             model_path = self.model_paths[ModelType.PADDLE_OCR_VL]
             hf_info = self.model_hf_repos[ModelType.PADDLE_OCR_VL]
-            self._ensure_hf_repo(hf_info["repo_id"], model_path, revision=hf_info.get("revision"), verbose=verbose)
+            self._ensure_hf_repo(
+                hf_info["repo_id"],
+                model_path,
+                revision=hf_info.get("revision"),
+                verbose=verbose,
+            )
             log_message("PaddleOCR-VL-1.6 model repository ready.", verbose=verbose)
             return model_path
 
     def get_paddle_ocr_vl(self, verbose: bool = False):
+        """Get PaddleOCR-VL-1.6 (processor, model) tuple, loading if necessary.
+
+        Args:
+            verbose: Whether to print verbose logging
+
+        Returns:
+            Tuple of (AutoProcessor, AutoModelForImageTextToText)
+        """
         with self._lock:
             if self.is_loaded(ModelType.PADDLE_OCR_VL):
                 return self.models[ModelType.PADDLE_OCR_VL]
+
             log_message("Initializing PaddleOCR-VL-1.6...", verbose=verbose)
+
             from transformers import AutoModelForImageTextToText, AutoProcessor
 
             model_path = self.load_paddle_ocr_vl(verbose=verbose)
             model_path_str = str(model_path)
             token = self.hf_token or os.environ.get("HF_TOKEN")
-            processor = AutoProcessor.from_pretrained(model_path_str, token=token, backend="torchvision")
+
+            processor = AutoProcessor.from_pretrained(
+                model_path_str, token=token, backend="torchvision"
+            )
+
+            # Prefer flash_attention_2 on Ampere+ CUDA, fall back to sdpa/eager.
+            # On T4 / Turing (sm_7x), flash_attention_2 is unsupported (needs
+            # sm_80+) — skip it to avoid a guaranteed first-attempt failure.
+            # See core/t4_compat.py and core/device.is_turing_gpu().
             dtype = self.dtype if self.device.type == "cuda" else None
             try:
                 from core.device import is_turing_gpu as _is_turing
@@ -614,58 +967,103 @@ class ModelManager:
                 try:
                     model = (
                         AutoModelForImageTextToText.from_pretrained(
-                            model_path_str, dtype=dtype, attn_implementation=attn_impl, token=token,
+                            model_path_str,
+                            dtype=dtype,
+                            attn_implementation=attn_impl,
+                            token=token,
                         )
                         .to(self.device)
                         .eval()
                     )
-                    log_message(f"PaddleOCR-VL-1.6 loaded with {attn_impl}", verbose=verbose)
+                    log_message(
+                        f"PaddleOCR-VL-1.6 loaded with {attn_impl}", verbose=verbose
+                    )
                     break
                 except (ImportError, ValueError, RuntimeError):
                     if attn_impl == "eager":
                         raise
-                    log_message(f"PaddleOCR-VL-1.6: {attn_impl} unavailable, trying fallback", verbose=verbose)
+                    log_message(
+                        f"PaddleOCR-VL-1.6: {attn_impl} unavailable, trying fallback",
+                        verbose=verbose,
+                    )
 
             self.models[ModelType.PADDLE_OCR_VL] = (processor, model)
             log_message("PaddleOCR-VL-1.6 initialized.", verbose=verbose)
             return self.models[ModelType.PADDLE_OCR_VL]
 
     def load_sam2(self, verbose: bool = False):
+        """Load SAM 2.1 model and processor.
+
+        Returns:
+            tuple: (processor, model) - SAM2 processor and model instances
+        """
         with self._lock:
             if self.is_loaded(ModelType.SAM2):
                 return self.models[ModelType.SAM2]
+
             log_message("Loading SAM 2.1 model...", verbose=verbose)
             hf_info = self.model_hf_repos[ModelType.SAM2]
             cache_dir = "models/sam"
-            processor = Sam2Processor.from_pretrained(hf_info["repo_id"], cache_dir=cache_dir, token=self.hf_token)
+
+            processor = Sam2Processor.from_pretrained(
+                hf_info["repo_id"], cache_dir=cache_dir, token=self.hf_token
+            )
             model = Sam2Model.from_pretrained(
-                hf_info["repo_id"], torch_dtype=self.dtype, cache_dir=cache_dir, token=self.hf_token
+                hf_info["repo_id"],
+                torch_dtype=self.dtype,
+                cache_dir=cache_dir,
+                token=self.hf_token,
             ).to(self.device)
             model.eval()
+
+            # Store as tuple
             self.models[ModelType.SAM2] = (processor, model)
             log_message("SAM 2.1 model loaded.", verbose=verbose)
             return self.models[ModelType.SAM2]
 
     def load_sam3(self, token: Optional[str] = None, verbose: bool = False):
+        """Load SAM 3 Tracker (PVS) model and processor.
+
+        SAM 3 requires a HuggingFace token with access to the gated facebook/sam3 repo.
+
+        Args:
+            token: HuggingFace token for gated model access
+            verbose: Whether to print verbose logging
+
+        Returns:
+            tuple: (processor, model) - SAM3 Tracker processor and model instances
+        """
         with self._lock:
             if self.is_loaded(ModelType.SAM3):
                 return self.models[ModelType.SAM3]
+
             log_message("Loading SAM 3 Tracker model...", verbose=verbose)
             hf_info = self.model_hf_repos[ModelType.SAM3]
             cache_dir = "models/sam"
+
             effective_token = token if token is not None else self.hf_token
             processor = Sam3TrackerProcessor.from_pretrained(
                 hf_info["repo_id"], cache_dir=cache_dir, token=effective_token
             )
             model = Sam3TrackerModel.from_pretrained(
-                hf_info["repo_id"], torch_dtype=self.dtype, cache_dir=cache_dir, token=effective_token
+                hf_info["repo_id"],
+                torch_dtype=self.dtype,
+                cache_dir=cache_dir,
+                token=effective_token,
             ).to(self.device)
             model.eval()
+
             self.models[ModelType.SAM3] = (processor, model)
             log_message("SAM 3 Tracker model loaded.", verbose=verbose)
             return self.models[ModelType.SAM3]
 
     def set_hf_token(self, token: str, enable_fast_download: bool = True):
+        """Set the global HuggingFace token for model downloads.
+
+        Args:
+            token: HuggingFace API token
+            enable_fast_download: If True, enables HF_XET_HIGH_PERFORMANCE for faster downloads
+        """
         with self._lock:
             self.hf_token = token if token else None
             if self.hf_token:
@@ -676,6 +1074,11 @@ class ModelManager:
                 del os.environ["HF_TOKEN"]
 
     def set_flux_hf_token(self, token: str):
+        """Set the HuggingFace token for Flux model downloads.
+
+        Args:
+            token: HuggingFace API token
+        """
         with self._lock:
             self.flux_hf_token = token if token else None
             if self.flux_hf_token:
@@ -683,9 +1086,19 @@ class ModelManager:
             self._enable_hf_xet_high_performance()
 
     def set_flux_residual_diff_threshold(self, threshold: float):
+        """Set the residual diff threshold for Flux caching.
+
+        Args:
+            threshold: Residual diff threshold (0.0-1.0)
+        """
         self.flux_residual_diff_threshold = max(0.0, min(1.0, threshold))
 
     def load_flux_models(self, verbose: bool = False):
+        """Load all Flux Kontext inpainting models (transformer, text encoder, pipeline).
+
+        Returns:
+            tuple: (transformer, text_encoder, pipeline)
+        """
         with self._lock:
             if self.is_loaded(ModelType.FLUX_PIPELINE):
                 return (
@@ -693,63 +1106,121 @@ class ModelManager:
                     self.models[ModelType.FLUX_TEXT_ENCODER],
                     self.models[ModelType.FLUX_PIPELINE],
                 )
+
             log_message("Loading Flux Kontext inpainting models...", verbose=verbose)
             try:
+                # Lazy imports for Nunchaku and diffusers
                 from diffusers import FluxKontextPipeline
                 from nunchaku.caching.diffusers_adapters import apply_cache_on_pipe
-                from nunchaku.models.text_encoders.t5_encoder import NunchakuT5EncoderModel
-                from nunchaku.models.transformers.transformer_flux import NunchakuFluxTransformer2dModel
+                from nunchaku.models.text_encoders.t5_encoder import (
+                    NunchakuT5EncoderModel,
+                )
+                from nunchaku.models.transformers.transformer_flux import (
+                    NunchakuFluxTransformer2dModel,
+                )
                 from nunchaku.utils import get_precision
 
                 hf_info = self.model_hf_repos[ModelType.FLUX_TRANSFORMER]
                 if hf_info["filename"] is None:
-                    hf_info["filename"] = f"svdq-{get_precision()}_r32-flux.1-kontext-dev.safetensors"
+                    hf_info["filename"] = (
+                        f"svdq-{get_precision()}_r32-flux.1-kontext-dev.safetensors"
+                    )
                 transformer_path = self._ensure_hf_file(
-                    hf_info["repo_id"], hf_info["filename"], self.flux_cache_dir / hf_info["filename"],
+                    hf_info["repo_id"],
+                    hf_info["filename"],
+                    self.flux_cache_dir / hf_info["filename"],
                     verbose=verbose,
                 )
                 transformer = NunchakuFluxTransformer2dModel.from_pretrained(
-                    str(transformer_path), torch_dtype=self.dtype, offload=True, precision="int4",
+                    str(transformer_path),
+                    torch_dtype=self.dtype,
+                    offload=True,
+                    precision="int4",
                     set_attention_impl="nunchaku-fp16",
                 )
                 self.models[ModelType.FLUX_TRANSFORMER] = transformer
 
+                # Load text encoder
                 hf_info = self.model_hf_repos[ModelType.FLUX_TEXT_ENCODER]
                 text_encoder_path = self._ensure_hf_file(
-                    hf_info["repo_id"], hf_info["filename"], self.flux_cache_dir / hf_info["filename"],
+                    hf_info["repo_id"],
+                    hf_info["filename"],
+                    self.flux_cache_dir / hf_info["filename"],
                     verbose=verbose,
                 )
-                text_encoder = NunchakuT5EncoderModel.from_pretrained(str(text_encoder_path), torch_dtype=self.dtype)
+                text_encoder = NunchakuT5EncoderModel.from_pretrained(
+                    str(text_encoder_path),
+                    torch_dtype=self.dtype,
+                )
                 self.models[ModelType.FLUX_TEXT_ENCODER] = text_encoder
 
+                # Load pipeline
+                # NOTE: low_cpu_mem_usage=True avoids the System-RAM spike that
+                # crashes Colab free tier (13 GB RAM) when loading the Nunchaku
+                # pipeline. Requires `accelerate` (already a diffusers dependency).
                 pipeline_repo = self.model_hf_repos[ModelType.FLUX_PIPELINE]["repo_id"]
-                effective_token = self.flux_hf_token if self.flux_hf_token else self.hf_token
+                effective_token = (
+                    self.flux_hf_token if self.flux_hf_token else self.hf_token
+                )
+                # Pre-download repo files so from_pretrained doesn't stream
+                # and load simultaneously (which doubles RAM usage transiently).
                 try:
                     self._ensure_hf_repo(
-                        pipeline_repo, self.flux_cache_dir / "flux_pipeline", token=effective_token, verbose=verbose,
+                        pipeline_repo,
+                        self.flux_cache_dir / "flux_pipeline",
+                        token=effective_token,
+                        verbose=verbose,
                     )
                 except Exception:
-                    pass
+                    pass  # Non-fatal: from_pretrained will re-download if needed.
                 pipeline = FluxKontextPipeline.from_pretrained(
-                    pipeline_repo, transformer=transformer, text_encoder_2=text_encoder, torch_dtype=self.dtype,
-                    cache_dir=str(self.flux_cache_dir), token=effective_token, low_cpu_mem_usage=True,
+                    pipeline_repo,
+                    transformer=transformer,
+                    text_encoder_2=text_encoder,
+                    torch_dtype=self.dtype,
+                    cache_dir=str(self.flux_cache_dir),
+                    token=effective_token,
+                    low_cpu_mem_usage=True,
                 ).to(self.device)
 
-                apply_cache_on_pipe(pipeline, residual_diff_threshold=self.flux_residual_diff_threshold)
+                # Apply caching for faster inference
+                apply_cache_on_pipe(
+                    pipeline, residual_diff_threshold=self.flux_residual_diff_threshold
+                )
                 self.models[ModelType.FLUX_PIPELINE] = pipeline
 
                 log_message("Flux Kontext models loaded successfully.", verbose=verbose)
                 return transformer, text_encoder, pipeline
             except ImportError as e:
-                raise ModelError("Nunchaku not installed or incompatible. Inpainting requires Nunchaku.") from e
+                raise ModelError(
+                    "Nunchaku not installed or incompatible. Inpainting requires Nunchaku."
+                ) from e
             except Exception as e:
-                raise ModelError(f"Failed to load Flux/Nunchaku inpainting models: {e}") from e
+                raise ModelError(
+                    f"Failed to load Flux/Nunchaku inpainting models: {e}"
+                ) from e
 
     def load_flux_kontext_sdnq(self, low_vram: bool = False, verbose: bool = False):
+        """Load Flux.1 Kontext pipeline using SDNQ quantization (cross-platform).
+
+        Unlike the Nunchaku method, this does not require a HuggingFace token
+        and works on CUDA, ROCm, MPS, and CPU.
+
+        Args:
+            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            verbose: Whether to print verbose logging
+
+        Returns:
+            FluxKontextPipeline instance
+        """
         with self._lock:
             if self.is_loaded(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE):
                 return self.models[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE]
-            log_message("Loading Flux.1 Kontext SDNQ model (cross-platform)...", verbose=verbose)
+
+            log_message(
+                "Loading Flux.1 Kontext SDNQ model (cross-platform)...", verbose=verbose
+            )
+
             try:
                 from diffusers import FluxKontextPipeline
                 from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
@@ -758,49 +1229,97 @@ class ModelManager:
 
                 hf_info = self.model_hf_repos[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE]
                 repo_id = hf_info["repo_id"]
+
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
+                # Pre-download repo files so from_pretrained doesn't stream
+                # and load simultaneously. This is the critical fix for the
+                # System-RAM spike that crashes Colab free tier.
                 try:
                     self._ensure_hf_repo(
-                        repo_id, self.flux_cache_dir / "kontext_sdnq",
-                        token=self.flux_hf_token or self.hf_token, verbose=verbose,
+                        repo_id,
+                        self.flux_cache_dir / "kontext_sdnq",
+                        token=self.flux_hf_token or self.hf_token,
+                        verbose=verbose,
                     )
                 except Exception:
-                    pass
+                    pass  # Non-fatal.
                 pipeline = FluxKontextPipeline.from_pretrained(
-                    repo_id, torch_dtype=self.dtype, cache_dir=str(self.flux_cache_dir), low_cpu_mem_usage=True,
+                    repo_id,
+                    torch_dtype=self.dtype,
+                    cache_dir=str(self.flux_cache_dir),
+                    low_cpu_mem_usage=True,
                 )
 
-                has_gpu = torch.cuda.is_available() or (hasattr(torch, "xpu") and torch.xpu.is_available())
+                # Enable INT8 MatMul for GPU acceleration (AMD, Intel ARC, NVIDIA)
+                has_gpu = torch.cuda.is_available() or (
+                    hasattr(torch, "xpu") and torch.xpu.is_available()
+                )
                 if triton_is_available and has_gpu:
-                    log_message("Applying SDNQ INT8 MatMul optimization...", verbose=verbose)
-                    pipeline.transformer = apply_sdnq_options_to_model(pipeline.transformer, use_quantized_matmul=True)
+                    log_message(
+                        "Applying SDNQ INT8 MatMul optimization...", verbose=verbose
+                    )
+                    pipeline.transformer = apply_sdnq_options_to_model(
+                        pipeline.transformer, use_quantized_matmul=True
+                    )
                     pipeline.text_encoder_2 = apply_sdnq_options_to_model(
                         pipeline.text_encoder_2, use_quantized_matmul=True
                     )
 
                 if low_vram:
-                    log_message("Using sequential CPU offload (low VRAM mode)...", verbose=verbose)
+                    log_message(
+                        "Using sequential CPU offload (low VRAM mode)...",
+                        verbose=verbose,
+                    )
                     pipeline.enable_sequential_cpu_offload()
                 else:
                     pipeline.enable_model_cpu_offload()
 
                 self.models[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE] = pipeline
-                log_message("Flux.1 Kontext SDNQ model loaded successfully.", verbose=verbose)
+                log_message(
+                    "Flux.1 Kontext SDNQ model loaded successfully.",
+                    verbose=verbose,
+                )
                 return pipeline
+
             except ImportError as e:
                 raise ModelError(
-                    "diffusers or sdnq not installed or incompatible. Flux.1 Kontext SDNQ requires diffusers and sdnq."
+                    "diffusers or sdnq not installed or incompatible. "
+                    "Flux.1 Kontext SDNQ requires diffusers and sdnq."
                 ) from e
             except Exception as e:
-                raise ModelError(f"Failed to load Flux.1 Kontext SDNQ model: {e}") from e
+                raise ModelError(
+                    f"Failed to load Flux.1 Kontext SDNQ model: {e}"
+                ) from e
 
     def _load_flux_klein(
-        self, model_type: ModelType, variant: str, low_vram: bool = False, verbose: bool = False,
+        self,
+        model_type: ModelType,
+        variant: str,
+        low_vram: bool = False,
+        verbose: bool = False,
     ):
+        """Load a Flux.2 Klein model pipeline using SDNQ quantization.
+
+        Both 4B and 9B use Disty0's SDNQ 4-bit quantized models.
+        Supports AMD, Intel ARC, and NVIDIA GPUs with INT8 MatMul optimization.
+
+        Args:
+            model_type: ModelType.FLUX_KLEIN_9B_PIPELINE or FLUX_KLEIN_4B_PIPELINE
+            variant: "9b" or "4b" for logging
+            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            verbose: Whether to print verbose logging
+
+        Returns:
+            The loaded Flux2KleinPipeline
+        """
         with self._lock:
             if self.is_loaded(model_type):
                 return self.models[model_type]
-            log_message(f"Loading Flux.2 Klein {variant.upper()} model...", verbose=verbose)
+
+            log_message(
+                f"Loading Flux.2 Klein {variant.upper()} model...", verbose=verbose
+            )
+
             try:
                 from diffusers import Flux2KleinPipeline
                 from sdnq import SDNQConfig  # noqa: F401 - registers into diffusers
@@ -809,65 +1328,129 @@ class ModelManager:
 
                 hf_info = self.model_hf_repos[model_type]
                 repo_id = hf_info["repo_id"]
+
                 log_message(f"Loading SDNQ pipeline from {repo_id}...", verbose=verbose)
+                # CRITICAL FIX: Pre-download repo files via snapshot_download
+                # BEFORE calling from_pretrained. Without this, diffusers streams
+                # the files in and simultaneously materializes the model in RAM,
+                # which on Colab free tier (13 GB System RAM) causes a sustained
+                # RAM spike that ends in Runtime Crash for the 9B variant.
                 try:
                     self._ensure_hf_repo(
-                        repo_id, self.flux_cache_dir / f"klein_{variant}",
-                        token=self.flux_hf_token or self.hf_token, verbose=verbose,
+                        repo_id,
+                        self.flux_cache_dir / f"klein_{variant}",
+                        token=self.flux_hf_token or self.hf_token,
+                        verbose=verbose,
                     )
                 except Exception:
-                    pass
+                    pass  # Non-fatal: from_pretrained will re-download if needed.
                 pipeline = Flux2KleinPipeline.from_pretrained(
-                    repo_id, torch_dtype=self.dtype, cache_dir=str(self.flux_cache_dir), low_cpu_mem_usage=True,
+                    repo_id,
+                    torch_dtype=self.dtype,
+                    cache_dir=str(self.flux_cache_dir),
+                    low_cpu_mem_usage=True,
                 )
 
-                has_gpu = torch.cuda.is_available() or (hasattr(torch, "xpu") and torch.xpu.is_available())
+                # Enable INT8 MatMul for GPU acceleration (AMD, Intel ARC, NVIDIA)
+                has_gpu = torch.cuda.is_available() or (
+                    hasattr(torch, "xpu") and torch.xpu.is_available()
+                )
                 if triton_is_available and has_gpu:
-                    log_message("Applying SDNQ INT8 MatMul optimization...", verbose=verbose)
-                    pipeline.transformer = apply_sdnq_options_to_model(pipeline.transformer, use_quantized_matmul=True)
+                    log_message(
+                        "Applying SDNQ INT8 MatMul optimization...", verbose=verbose
+                    )
+                    pipeline.transformer = apply_sdnq_options_to_model(
+                        pipeline.transformer, use_quantized_matmul=True
+                    )
                     pipeline.text_encoder = apply_sdnq_options_to_model(
                         pipeline.text_encoder, use_quantized_matmul=True
                     )
 
                 if low_vram:
-                    log_message("Using sequential CPU offload (low VRAM mode)...", verbose=verbose)
+                    log_message(
+                        "Using sequential CPU offload (low VRAM mode)...",
+                        verbose=verbose,
+                    )
                     pipeline.enable_sequential_cpu_offload()
                 else:
                     pipeline.enable_model_cpu_offload()
 
                 self.models[model_type] = pipeline
-                log_message(f"Flux.2 Klein {variant.upper()} model loaded successfully.", verbose=verbose)
+                log_message(
+                    f"Flux.2 Klein {variant.upper()} model loaded successfully.",
+                    verbose=verbose,
+                )
                 return pipeline
+
             except ImportError as e:
                 raise ModelError(
                     "diffusers or sdnq not installed or incompatible. Flux.2 Klein requires diffusers and sdnq."
                 ) from e
             except Exception as e:
-                raise ModelError(f"Failed to load Flux.2 Klein {variant.upper()} model: {e}") from e
+                raise ModelError(
+                    f"Failed to load Flux.2 Klein {variant.upper()} model: {e}"
+                ) from e
 
     def load_flux_klein_9b(self, low_vram: bool = False, verbose: bool = False):
-        return self._load_flux_klein(ModelType.FLUX_KLEIN_9B_PIPELINE, "9b", low_vram=low_vram, verbose=verbose)
+        """Load Flux.2 Klein 9B pipeline with FP8 transformer.
+
+        Note: Requires HuggingFace token with access to gated repo.
+
+        Args:
+            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            verbose: Whether to print verbose logging
+
+        Returns:
+            Flux2KleinPipeline instance
+        """
+        return self._load_flux_klein(
+            ModelType.FLUX_KLEIN_9B_PIPELINE, "9b", low_vram=low_vram, verbose=verbose
+        )
 
     def load_flux_klein_4b(self, low_vram: bool = False, verbose: bool = False):
-        return self._load_flux_klein(ModelType.FLUX_KLEIN_4B_PIPELINE, "4b", low_vram=low_vram, verbose=verbose)
+        """Load Flux.2 Klein 4B pipeline with FP8 transformer.
 
-    def unload_model(self, model_type: ModelType, force_gc: bool = True, verbose: bool = False):
+        Args:
+            low_vram: If True, use sequential CPU offload (slower but lower VRAM)
+            verbose: Whether to print verbose logging
+
+        Returns:
+            Flux2KleinPipeline instance
+        """
+        return self._load_flux_klein(
+            ModelType.FLUX_KLEIN_4B_PIPELINE, "4b", low_vram=low_vram, verbose=verbose
+        )
+
+    def unload_model(
+        self, model_type: ModelType, force_gc: bool = True, verbose: bool = False
+    ):
+        """Unload a specific model and free memory.
+
+        Args:
+            model_type: Type of model to unload
+            force_gc: Whether to force garbage collection
+            verbose: Whether to print verbose logging
+        """
         with self._lock:
             if not self.is_loaded(model_type):
                 return
+
             log_message(f"Unloading {model_type.value}...", verbose=verbose)
             del self.models[model_type]
             self.models[model_type] = None
+
             if force_gc:
                 empty_cache(self.device)
 
     def unload_upscale_models(self, verbose: bool = False):
+        """Unload upscale models (both regular and lite)."""
         self.unload_model(ModelType.UPSCALE, force_gc=False, verbose=verbose)
         self.unload_model(ModelType.UPSCALE_LITE, force_gc=False, verbose=verbose)
         empty_cache(self.device)
         log_message("Upscale models unloaded.", verbose=verbose)
 
     def unload_ocr_models(self, verbose: bool = False):
+        """Unload OCR-related models (YOLO, SAM2/SAM3, and manga-ocr)."""
         models_unloaded = []
         if self.is_loaded(ModelType.YOLO_SPEECH_BUBBLE):
             models_unloaded.append("yolo_speech_bubble")
@@ -889,8 +1472,12 @@ class ModelManager:
             models_unloaded.append("paddle_ocr_vl")
 
         self.unload_model(ModelType.YOLO_SPEECH_BUBBLE, force_gc=False, verbose=verbose)
-        self.unload_model(ModelType.YOLO_SPEECH_BUBBLE_2, force_gc=False, verbose=verbose)
-        self.unload_model(ModelType.RTDETR_CONJOINED_BUBBLE, force_gc=False, verbose=verbose)
+        self.unload_model(
+            ModelType.YOLO_SPEECH_BUBBLE_2, force_gc=False, verbose=verbose
+        )
+        self.unload_model(
+            ModelType.RTDETR_CONJOINED_BUBBLE, force_gc=False, verbose=verbose
+        )
         self.unload_model(ModelType.SAM2, force_gc=False, verbose=verbose)
         self.unload_model(ModelType.SAM3, force_gc=False, verbose=verbose)
         self.unload_model(ModelType.YOLO_OSBTEXT, force_gc=False, verbose=verbose)
@@ -902,6 +1489,7 @@ class ModelManager:
             log_message("OCR models unloaded.", verbose=verbose)
 
     def unload_flux_kontext_models(self, verbose: bool = False):
+        """Unload all Flux.1 Kontext models."""
         models_unloaded = []
         if self.is_loaded(ModelType.FLUX_TRANSFORMER):
             models_unloaded.append("flux_transformer")
@@ -919,19 +1507,27 @@ class ModelManager:
             log_message("Flux.1 Kontext models unloaded.", verbose=verbose)
 
     def unload_flux_kontext_sdnq_models(self, verbose: bool = False):
+        """Unload Flux.1 Kontext SDNQ model."""
         if self.is_loaded(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE):
-            self.unload_model(ModelType.FLUX_KONTEXT_SDNQ_PIPELINE, force_gc=True, verbose=verbose)
+            self.unload_model(
+                ModelType.FLUX_KONTEXT_SDNQ_PIPELINE, force_gc=True, verbose=verbose
+            )
             log_message("Flux.1 Kontext SDNQ model unloaded.", verbose=verbose)
 
     def unload_flux_klein_models(self, verbose: bool = False):
+        """Unload all Flux.2 Klein models."""
         models_unloaded = []
         if self.is_loaded(ModelType.FLUX_KLEIN_9B_PIPELINE):
             models_unloaded.append("flux_klein_9b")
         if self.is_loaded(ModelType.FLUX_KLEIN_4B_PIPELINE):
             models_unloaded.append("flux_klein_4b")
 
-        self.unload_model(ModelType.FLUX_KLEIN_9B_PIPELINE, force_gc=False, verbose=verbose)
-        self.unload_model(ModelType.FLUX_KLEIN_4B_PIPELINE, force_gc=True, verbose=verbose)
+        self.unload_model(
+            ModelType.FLUX_KLEIN_9B_PIPELINE, force_gc=False, verbose=verbose
+        )
+        self.unload_model(
+            ModelType.FLUX_KLEIN_4B_PIPELINE, force_gc=True, verbose=verbose
+        )
         self.shutdown_sdcpp_server("flux_klein_9b", verbose=verbose)
         self.shutdown_sdcpp_server("flux_klein_4b", verbose=verbose)
 
@@ -939,6 +1535,7 @@ class ModelManager:
             log_message("Flux.2 Klein models unloaded.", verbose=verbose)
 
     def unload_all(self, verbose: bool = False):
+        """Unload all models and free all GPU memory."""
         log_message("Unloading all models...", verbose=verbose)
         self.shutdown_sdcpp_servers(verbose=verbose)
         with self._lock:
@@ -946,26 +1543,46 @@ class ModelManager:
                 if self.is_loaded(model_type):
                     del self.models[model_type]
                     self.models[model_type] = None
+
             empty_cache(self.device)
             log_message("All models unloaded.", verbose=verbose)
 
     def get_memory_stats(self):
+        """Get current GPU memory usage statistics."""
         return get_device_info(self.device)
 
     def print_memory_stats(self):
+        """Print current GPU memory usage."""
         stats = self.get_memory_stats()
         if stats["memory"] == "N/A":
             log_message(f"Device: {stats['device']}", always_print=True)
         else:
             log_message(
-                f"GPU Memory - Allocated: {stats['allocated_gb']} GB, Reserved: {stats['reserved_gb']} GB",
+                f"GPU Memory - Allocated: {stats['allocated_gb']} GB, "
+                f"Reserved: {stats['reserved_gb']} GB",
                 always_print=True,
             )
 
     def clear_cache(self):
+        """Release unused GPU memory from PyTorch's CUDA cache."""
         empty_cache(self.device)
 
+    # ========================================================================
+    # PREFETCH helpers (Colab use case)
+    # ------------------------------------------------------------------------
+    # These methods download model files to disk WITHOUT loading them into
+    # RAM/VRAM. They exist so a Colab notebook can pre-fetch all required
+    # models during a setup cell, then later load them on demand without
+    # re-downloading (and without the System-RAM spike that happens when
+    # `from_pretrained` simultaneously streams + materializes a large model).
+    # ========================================================================
+
     def prefetch_yolo_models(self, verbose: bool = True) -> dict:
+        """Pre-download all YOLO + RT-DETR detection model files to disk.
+
+        Excludes SAM2/SAM3 (call prefetch_sam_models separately if needed).
+        Returns a dict of {model_type_name: success_bool}.
+        """
         results = {}
         yolo_specs = [
             ("YOLO_SPEECH_BUBBLE", ModelType.YOLO_SPEECH_BUBBLE),
@@ -978,13 +1595,19 @@ class ModelManager:
                 hf = self.model_hf_repos[mt]
                 path = self.model_paths[mt]
                 if "filename" in hf:
-                    self._ensure_hf_file(hf["repo_id"], hf["filename"], path, token=self.hf_token, verbose=verbose)
+                    self._ensure_hf_file(
+                        hf["repo_id"], hf["filename"], path,
+                        token=self.hf_token, verbose=verbose,
+                    )
                 else:
-                    self._ensure_hf_repo(hf["repo_id"], path, token=self.hf_token, verbose=verbose)
+                    self._ensure_hf_repo(
+                        hf["repo_id"], path, token=self.hf_token, verbose=verbose,
+                    )
                 results[name] = True
             except Exception as e:
                 log_message(f"prefetch {name} failed: {e}", always_print=True)
                 results[name] = False
+        # RT-DETR (full repo)
         try:
             hf = self.model_hf_repos[ModelType.RTDETR_CONJOINED_BUBBLE]
             path = self.model_paths[ModelType.RTDETR_CONJOINED_BUBBLE]
@@ -996,12 +1619,18 @@ class ModelManager:
         return results
 
     def prefetch_upscale_models(self, verbose: bool = True) -> dict:
+        """Pre-download the 2x-AnimeSharpV4 upscaling models (both full + lite)."""
         results = {}
-        for name, mt in (("UPSCALE", ModelType.UPSCALE), ("UPSCALE_LITE", ModelType.UPSCALE_LITE)):
+        for name, mt in (
+            ("UPSCALE", ModelType.UPSCALE),
+            ("UPSCALE_LITE", ModelType.UPSCALE_LITE),
+        ):
             try:
                 hf = self.model_hf_repos[mt]
                 path = self.model_paths[mt]
-                self._ensure_hf_file(hf["repo_id"], hf["filename"], path, verbose=verbose)
+                self._ensure_hf_file(
+                    hf["repo_id"], hf["filename"], path, verbose=verbose,
+                )
                 results[name] = True
             except Exception as e:
                 log_message(f"prefetch {name} failed: {e}", always_print=True)
@@ -1009,15 +1638,20 @@ class ModelManager:
         return results
 
     def prefetch_ocr_models(self, verbose: bool = True) -> dict:
+        """Pre-download Manga-OCR + PaddleOCR-VL repos to disk."""
         results = {}
+        # Manga-OCR
         try:
             hf = self.model_hf_repos[ModelType.MANGA_OCR]
             path = self.model_paths[ModelType.MANGA_OCR]
-            self._ensure_hf_repo(hf["repo_id"], path, revision=hf.get("revision"), verbose=verbose)
+            self._ensure_hf_repo(
+                hf["repo_id"], path, revision=hf.get("revision"), verbose=verbose,
+            )
             results["MANGA_OCR"] = True
         except Exception as e:
             log_message(f"prefetch MANGA_OCR failed: {e}", always_print=True)
             results["MANGA_OCR"] = False
+        # PaddleOCR-VL
         try:
             hf = self.model_hf_repos[ModelType.PADDLE_OCR_VL]
             path = self.model_paths[ModelType.PADDLE_OCR_VL]
@@ -1029,56 +1663,95 @@ class ModelManager:
         return results
 
     def prefetch_flux_models(
-        self, include_klein_4b: bool = True, include_klein_9b: bool = True, include_kontext_sdnq: bool = True,
-        include_nunchaku: bool = True, verbose: bool = True,
+        self,
+        include_klein_4b: bool = True,
+        include_klein_9b: bool = True,
+        include_kontext_sdnq: bool = True,
+        include_nunchaku: bool = True,
+        verbose: bool = True,
     ) -> dict:
+        """Pre-download all Flux inpainting pipeline repos to disk.
+
+        This is the critical Colab helper: calling this BEFORE any inpainting
+        run ensures `from_pretrained` later finds files on disk and only has
+        to materialize the model (with low_cpu_mem_usage=True), avoiding the
+        combined download+load System-RAM spike that crashes Colab free tier.
+
+        Args:
+            include_klein_4b: Pre-fetch Flux.2 Klein 4B SDNQ repo.
+            include_klein_9b: Pre-fetch Flux.2 Klein 9B SDNQ repo.
+            include_kontext_sdnq: Pre-fetch Flux.1 Kontext SDNQ repo.
+            include_nunchaku: Pre-fetch Flux.1 Kontext Nunchaku transformer,
+                              T5 text encoder, and base pipeline repo.
+            verbose: Print per-file progress.
+
+        Returns:
+            Dict of {component_name: success_bool}.
+        """
         results = {}
         effective_token = self.flux_hf_token or self.hf_token or os.environ.get("HF_TOKEN")
 
+        # Klein 4B SDNQ
         if include_klein_4b:
             try:
                 hf = self.model_hf_repos[ModelType.FLUX_KLEIN_4B_PIPELINE]
                 self._ensure_hf_repo(
-                    hf["repo_id"], self.flux_cache_dir / "klein_4b", token=effective_token, verbose=verbose,
+                    hf["repo_id"],
+                    self.flux_cache_dir / "klein_4b",
+                    token=effective_token, verbose=verbose,
                 )
                 results["FLUX_KLEIN_4B_SDNQ"] = True
             except Exception as e:
                 log_message(f"prefetch FLUX_KLEIN_4B failed: {e}", always_print=True)
                 results["FLUX_KLEIN_4B_SDNQ"] = False
 
+        # Klein 9B SDNQ — the one that crashes Colab without pre-fetch
         if include_klein_9b:
             try:
                 hf = self.model_hf_repos[ModelType.FLUX_KLEIN_9B_PIPELINE]
                 self._ensure_hf_repo(
-                    hf["repo_id"], self.flux_cache_dir / "klein_9b", token=effective_token, verbose=verbose,
+                    hf["repo_id"],
+                    self.flux_cache_dir / "klein_9b",
+                    token=effective_token, verbose=verbose,
                 )
                 results["FLUX_KLEIN_9B_SDNQ"] = True
             except Exception as e:
                 log_message(f"prefetch FLUX_KLEIN_9B failed: {e}", always_print=True)
                 results["FLUX_KLEIN_9B_SDNQ"] = False
 
+        # Kontext SDNQ
         if include_kontext_sdnq:
             try:
                 hf = self.model_hf_repos[ModelType.FLUX_KONTEXT_SDNQ_PIPELINE]
                 self._ensure_hf_repo(
-                    hf["repo_id"], self.flux_cache_dir / "kontext_sdnq", token=effective_token, verbose=verbose,
+                    hf["repo_id"],
+                    self.flux_cache_dir / "kontext_sdnq",
+                    token=effective_token, verbose=verbose,
                 )
                 results["FLUX_KONTEXT_SDNQ"] = True
             except Exception as e:
                 log_message(f"prefetch FLUX_KONTEXT_SDNQ failed: {e}", always_print=True)
                 results["FLUX_KONTEXT_SDNQ"] = False
 
+        # Nunchaku (Kontext): transformer + T5 text encoder + base pipeline
         if include_nunchaku:
             try:
+                # Transformer
                 hf_t = self.model_hf_repos[ModelType.FLUX_TRANSFORMER]
                 if hf_t["filename"] is None:
+                    # Resolve dynamically (matches load_flux_models() logic).
                     try:
                         from nunchaku.utils import get_precision
-                        hf_t["filename"] = f"svdq-{get_precision()}_r32-flux.1-kontext-dev.safetensors"
+                        hf_t["filename"] = (
+                            f"svdq-{get_precision()}_r32-flux.1-kontext-dev.safetensors"
+                        )
                     except Exception:
-                        hf_t["filename"] = "svdq-fp16_r32-flux.1-kontext-dev.safetensors"
+                        hf_t["filename"] = (
+                            "svdq-fp16_r32-flux.1-kontext-dev.safetensors"
+                        )
                 self._ensure_hf_file(
-                    hf_t["repo_id"], hf_t["filename"], self.flux_cache_dir / hf_t["filename"],
+                    hf_t["repo_id"], hf_t["filename"],
+                    self.flux_cache_dir / hf_t["filename"],
                     token=effective_token, verbose=verbose,
                 )
                 results["FLUX_NUNCHAKU_TRANSFORMER"] = True
@@ -1086,9 +1759,11 @@ class ModelManager:
                 log_message(f"prefetch NUNCHAKU transformer failed: {e}", always_print=True)
                 results["FLUX_NUNCHAKU_TRANSFORMER"] = False
             try:
+                # T5 text encoder (this is the "T5" the user wants)
                 hf_e = self.model_hf_repos[ModelType.FLUX_TEXT_ENCODER]
                 self._ensure_hf_file(
-                    hf_e["repo_id"], hf_e["filename"], self.flux_cache_dir / hf_e["filename"],
+                    hf_e["repo_id"], hf_e["filename"],
+                    self.flux_cache_dir / hf_e["filename"],
                     token=effective_token, verbose=verbose,
                 )
                 results["FLUX_NUNCHAKU_T5"] = True
@@ -1096,9 +1771,12 @@ class ModelManager:
                 log_message(f"prefetch NUNCHAKU T5 failed: {e}", always_print=True)
                 results["FLUX_NUNCHAKU_T5"] = False
             try:
+                # Base pipeline repo (VAE, scheduler, tokenizer, config)
                 hf_p = self.model_hf_repos[ModelType.FLUX_PIPELINE]
                 self._ensure_hf_repo(
-                    hf_p["repo_id"], self.flux_cache_dir / "flux_pipeline", token=effective_token, verbose=verbose,
+                    hf_p["repo_id"],
+                    self.flux_cache_dir / "flux_pipeline",
+                    token=effective_token, verbose=verbose,
                 )
                 results["FLUX_NUNCHAKU_PIPELINE"] = True
             except Exception as e:
@@ -1108,10 +1786,12 @@ class ModelManager:
         return results
 
 
+# Global singleton instance
 _model_manager = None
 
 
 def get_model_manager() -> ModelManager:
+    """Get the global model manager instance."""
     global _model_manager
     if _model_manager is None:
         _model_manager = ModelManager()

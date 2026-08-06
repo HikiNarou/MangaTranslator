@@ -116,6 +116,13 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
         openrouter_api_key,
         openai_compatible_url_input,
         openai_compatible_api_key_input,
+        agent_router_api_key,
+        notion_token_v2,
+        notion_space_id,
+        notion_user_id,
+        notion_space_view_id,
+        notion_user_name,
+        notion_user_email,
         config_model_name,
         temperature,
         top_p,
@@ -306,6 +313,13 @@ def _build_ui_state_from_args(args: tuple, is_batch: bool) -> UIConfigState:
             openrouter_api_key=openrouter_api_key,
             openai_compatible_url=openai_compatible_url_input,
             openai_compatible_api_key=openai_compatible_api_key_input,
+            agent_router_api_key=agent_router_api_key,
+            notion_token_v2=notion_token_v2,
+            notion_space_id=notion_space_id,
+            notion_user_id=notion_user_id,
+            notion_space_view_id=notion_space_view_id,
+            notion_user_name=notion_user_name or "user",
+            notion_user_email=notion_user_email,
         ),
         llm_settings=UITranslationLLMSettings(
             model_name=config_model_name,
@@ -419,6 +433,11 @@ def _validate_ui_state(ui_state: UIConfigState) -> None:
             api_key_to_validate = ui_state.provider_settings.openrouter_api_key
         elif provider_selector == "OpenAI-Compatible":
             api_key_to_validate = ui_state.provider_settings.openai_compatible_api_key
+        elif provider_selector == "AgentRouter":
+            api_key_to_validate = ui_state.provider_settings.agent_router_api_key
+        elif provider_selector == "Notion AI":
+            # Notion uses token_v2 as the primary credential.
+            api_key_to_validate = ui_state.provider_settings.notion_token_v2
 
         api_valid, api_msg = utils.validate_api_key(
             api_key_to_validate, provider_selector
@@ -487,6 +506,24 @@ def _format_single_success_message(
             llm_params_str += f", Top-K={top_k_val}"
     elif provider == "OpenAI-Compatible":
         llm_params_str += f", Top-K={top_k_val}"
+    elif provider == "AgentRouter":
+        # Mirror OpenRouter behavior since AgentRouter forwards to the same
+        # upstream families.
+        try:
+            from utils.endpoints.agent_router import is_claude_family, is_openai_family
+
+            if is_claude_family(model_name):
+                param_notes = " (Temp clamped <= 1.0)"
+                llm_params_str += f", Top-K={top_k_val}"
+            elif is_openai_family(model_name):
+                param_notes = " (Top-K N/A)"
+            else:
+                llm_params_str += f", Top-K={top_k_val}"
+        except Exception:
+            llm_params_str += f", Top-K={top_k_val}"
+    elif provider == "Notion AI":
+        # Notion only honors temp + top_p (no top_k).
+        param_notes = " (Top-K N/A on Notion)"
     llm_params_str += param_notes
 
     if backend_config.cleaning_only:
@@ -631,6 +668,21 @@ def _format_batch_success_message(
             llm_params_str += f", Top-K={top_k_val}"
     elif provider == "OpenAI-Compatible":
         param_notes = " (Top-K N/A)"
+    elif provider == "AgentRouter":
+        try:
+            from utils.endpoints.agent_router import is_claude_family, is_openai_family
+
+            if is_claude_family(model_name):
+                param_notes = " (Temp clamped <= 1.0)"
+                llm_params_str += f", Top-K={top_k_val}"
+            elif is_openai_family(model_name):
+                param_notes = " (Top-K N/A)"
+            else:
+                llm_params_str += f", Top-K={top_k_val}"
+        except Exception:
+            llm_params_str += f", Top-K={top_k_val}"
+    elif provider == "Notion AI":
+        param_notes = " (Top-K N/A on Notion)"
     llm_params_str += param_notes
 
     if not backend_config.cleaning_only and not backend_config.upscaling_only:
@@ -1027,6 +1079,13 @@ def handle_save_config_click(*args: Any) -> str:
         or_key,
         comp_url,
         comp_key,
+        ar_key,
+        notion_t2,
+        notion_sid,
+        notion_uid,
+        notion_svid,
+        notion_uname,
+        notion_uemail,
         model,
         temp,
         tp,
@@ -1205,6 +1264,13 @@ def handle_save_config_click(*args: Any) -> str:
             openrouter_api_key=or_key,
             openai_compatible_url=comp_url,
             openai_compatible_api_key=comp_key,
+            agent_router_api_key=ar_key,
+            notion_token_v2=notion_t2,
+            notion_space_id=notion_sid,
+            notion_user_id=notion_uid,
+            notion_space_view_id=notion_svid,
+            notion_user_name=notion_uname or "user",
+            notion_user_email=notion_uemail,
         ),
         llm_settings=UITranslationLLMSettings(
             model_name=model,
@@ -1330,6 +1396,8 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> List[gr.update]:
     mimo_visible = default_provider == "Xiaomi MiMo"
     openrouter_visible = default_provider == "OpenRouter"
     compatible_visible = default_provider == "OpenAI-Compatible"
+    agent_router_visible = default_provider == "AgentRouter"
+    notion_visible = default_provider == "Notion AI"
     (
         temp_update,
         top_p_update,
@@ -1458,6 +1526,34 @@ def handle_reset_defaults_click(fonts_base_dir: Path) -> List[gr.update]:
         gr.update(
             value=default_ui_state.provider_settings.openai_compatible_api_key,
             visible=compatible_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.agent_router_api_key,
+            visible=agent_router_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.notion_token_v2,
+            visible=notion_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.notion_space_id,
+            visible=notion_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.notion_user_id,
+            visible=notion_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.notion_space_view_id,
+            visible=notion_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.notion_user_name,
+            visible=notion_visible,
+        ),
+        gr.update(
+            value=default_ui_state.provider_settings.notion_user_email,
+            visible=notion_visible,
         ),
         gr.update(choices=default_models_choices, value=default_model_name),
         gr.update(value=temp_val, maximum=temp_max),
