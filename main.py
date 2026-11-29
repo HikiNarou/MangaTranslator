@@ -247,6 +247,60 @@ def main():
         help="Optional API key for the OpenAI-Compatible endpoint (overrides OPENAI_COMPATIBLE_API_KEY env var)",
     )
     parser.add_argument(
+        "--openai-compatible-streaming",
+        dest="openai_compatible_streaming",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Ask the OpenAI-Compatible endpoint to stream its completion (SSE). "
+        "Streaming keeps bytes flowing, so Cloudflare-fronted providers never "
+        "cut a long generation with HTTP 524. Endpoints that reject streaming "
+        "fall back to a normal request automatically. (default: on)",
+    )
+    parser.add_argument(
+        "--cf-bypass",
+        dest="cf_bypass_enabled",
+        action="store_true",
+        default=False,
+        help="Enable the Cloudflare bypass layer for LLM requests (TLS fingerprint "
+        "impersonation, cookie persistence, stealth-browser fallback). Use for "
+        "providers behind Cloudflare protection.",
+    )
+    parser.add_argument(
+        "--cf-bypass-mode",
+        dest="cf_bypass_mode",
+        type=str,
+        default="auto",
+        choices=["auto", "curl_cffi", "stealth"],
+        help="Cloudflare bypass strategy: 'auto' (layered, recommended), "
+        "'curl_cffi' (TLS impersonation only), 'stealth' (all requests through "
+        "the stealth browser) (default: 'auto')",
+    )
+    parser.add_argument(
+        "--cf-bypass-headless",
+        dest="cf_bypass_headless",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Run the stealth browser headless (default). Use --no-cf-bypass-headless "
+        "for a fully rendering virtual display / visible window, needed for some "
+        "challenges and manual CAPTCHA solving.",
+    )
+    parser.add_argument(
+        "--cf-bypass-timeout",
+        dest="cf_bypass_timeout",
+        type=int,
+        default=90,
+        help="Seconds to wait for a Cloudflare challenge to clear in the stealth "
+        "browser (default: 90)",
+    )
+    parser.add_argument(
+        "--cf-bypass-proxies",
+        dest="cf_bypass_proxies",
+        type=str,
+        default="",
+        help="Comma-separated proxy URLs (http/https/socks5) rotated across bypass "
+        "sessions when the endpoint blocks an IP",
+    )
+    parser.add_argument(
         "--model-name",
         type=str,
         default=None,
@@ -810,9 +864,10 @@ def main():
         dest="osb_flux_low_vram",
         choices=["auto", "on", "off"],
         help=(
-            "CPU offload for SDNQ models (default: auto). For NVIDIA FLUX Klein "
-            "presets, 'auto' uses the GPU when the model fits, 'on' uses CPU "
-            "offload to save VRAM, and 'off' keeps the weights on the GPU."
+            "CPU offload for SDNQ models (default: auto). 'auto' keeps everything "
+            "on the GPU (presets for NVIDIA T4- and A10-class GPUs) and offloads "
+            "to system RAM only when the model cannot fit; 'on' always offloads "
+            "(least VRAM, slowest); 'off' never offloads."
         ),
     )
     parser.add_argument(
@@ -1301,6 +1356,14 @@ def main():
             # Keys for other providers come from the environment in __post_init__
             **{key_field: api_key},
             openai_compatible_url=compatible_url,
+            openai_compatible_streaming=bool(
+                getattr(args, "openai_compatible_streaming", True)
+            ),
+            cf_bypass_enabled=args.cf_bypass_enabled,
+            cf_bypass_mode=args.cf_bypass_mode,
+            cf_bypass_headless=args.cf_bypass_headless,
+            cf_bypass_timeout=args.cf_bypass_timeout,
+            cf_bypass_proxies=args.cf_bypass_proxies,
             opencode_tier=getattr(args, "opencode_tier", "zen"),
             model_name=model_name,
             temperature=args.temperature,

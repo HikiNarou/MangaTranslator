@@ -1655,7 +1655,7 @@ class ModelManager:
         self,
         model_type: ModelType,
         variant: str,
-        low_vram: bool | str = False,
+        low_vram=False,
         verbose: bool = False,
         prompt: str | None = None,
     ):
@@ -1699,11 +1699,7 @@ class ModelManager:
                 )
                 model_key = f"flux_klein_{variant}"
                 plan = self._plan_osb_load(
-                    model_key,
-                    low_vram,
-                    triton_is_available and has_gpu,
-                    verbose,
-                    use_gpu_preset=bool(prompt),
+                    model_key, low_vram, triton_is_available and has_gpu, verbose
                 )
                 repo_id = plan["repo_id"]
                 cache_dir = self._hf_cache_dir(self.diffusers_cache_dir)
@@ -1882,13 +1878,9 @@ class ModelManager:
         cached = self._osb_prompt_embeds.get(model_key)
         return cached[1] if cached and cached[0] == prompt else None
 
-    def _plan_osb_load(
-        self, model_key, low_vram, quant_matmul_ok, verbose=False, *, use_gpu_preset=True
-    ):
+    def _plan_osb_load(self, model_key, low_vram, quant_matmul_ok, verbose=False):
         """Plan an OSB SDNQ load for this device and remember it for fallbacks."""
-        # Existing callers can load a pipeline to encode their own prompts.
-        # Those pipelines must keep the text encoder attached.
-        profile = gpu_profile(self.device) if use_gpu_preset else None
+        profile = gpu_profile(self.device)
         plan = plan_osb_load(
             model_key,
             profile,
@@ -1962,7 +1954,7 @@ class ModelManager:
                 )
 
     def load_flux_klein_9b(
-        self, low_vram: bool | str = False, verbose: bool = False, prompt: str | None = None
+        self, low_vram=False, verbose: bool = False, prompt: str | None = None
     ):
         """Load the Flux.2 Klein 9B SDNQ pipeline.
 
@@ -1983,7 +1975,7 @@ class ModelManager:
         )
 
     def load_flux_klein_4b(
-        self, low_vram: bool | str = False, verbose: bool = False, prompt: str | None = None
+        self, low_vram=False, verbose: bool = False, prompt: str | None = None
     ):
         """Load the Flux.2 Klein 4B SDNQ pipeline.
 
@@ -2033,7 +2025,7 @@ class ModelManager:
             )
 
     def load_flux3_klein_sdnq(
-        self, low_vram: bool | str = False, verbose: bool = False, prompt: str | None = None
+        self, low_vram=False, verbose: bool = False, prompt: str | None = None
     ):
         """Load the Flux.3 Image Klein SDNQ modular pipeline.
 
@@ -2068,11 +2060,7 @@ class ModelManager:
                     hasattr(torch, "xpu") and torch.xpu.is_available()
                 )
                 plan = self._plan_osb_load(
-                    "flux3_klein",
-                    low_vram,
-                    triton_is_available and has_gpu,
-                    verbose,
-                    use_gpu_preset=bool(prompt),
+                    "flux3_klein", low_vram, triton_is_available and has_gpu, verbose
                 )
                 offload = plan["offload"]
                 repo_id = plan["repo_id"]

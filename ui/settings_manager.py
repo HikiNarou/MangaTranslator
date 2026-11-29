@@ -17,7 +17,6 @@ CONFIG_FILE = (
 
 PROVIDER_MODELS: dict[str, list[str]] = {
     "Google": [
-        "gemini-4-neon",
         "gemini-4-hydrogen",
         "gemini-4-carbon",
         "gemini-4-argon",
@@ -148,6 +147,14 @@ DEFAULT_SETTINGS = {
     "openrouter_api_key": "",
     "openai_compatible_url": "http://localhost:8080/v1",
     "openai_compatible_api_key": "",
+    # SSE streaming for OpenAI-Compatible endpoints (avoids Cloudflare 524)
+    "openai_compatible_streaming": True,
+    # Cloudflare bypass for LLM endpoints behind Cloudflare protection
+    "cf_bypass_enabled": False,
+    "cf_bypass_mode": "auto",  # "auto", "curl_cffi", or "stealth"
+    "cf_bypass_headless": True,
+    "cf_bypass_timeout": 90,
+    "cf_bypass_proxies": "",
     "model_name": (
         PROVIDER_MODELS[DEFAULT_PROVIDER][0]
         if PROVIDER_MODELS[DEFAULT_PROVIDER]
@@ -348,6 +355,13 @@ CANONICAL_CONFIG_KEY_ORDER: list[str] = [
     "openrouter_api_key",
     "openai_compatible_url",
     "openai_compatible_api_key",
+    "openai_compatible_streaming",
+    # Cloudflare bypass
+    "cf_bypass_enabled",
+    "cf_bypass_mode",
+    "cf_bypass_headless",
+    "cf_bypass_timeout",
+    "cf_bypass_proxies",
     # Translation behavior / LLM options
     "input_language",
     "output_language",
@@ -501,6 +515,7 @@ def save_config(incoming_settings: dict[str, Any]):
         all_defaults = {**DEFAULT_SETTINGS, **DEFAULT_BATCH_SETTINGS}
         known_keys.add("openai_compatible_url")
         known_keys.add("openai_compatible_api_key")
+        known_keys.add("openai_compatible_streaming")
         known_keys.add("translation_mode")
 
         config_to_write = {}
@@ -606,14 +621,12 @@ def get_saved_settings() -> dict[str, Any]:
                 if key in saved_config:
                     settings[key] = saved_config[key]
 
-            # Preserve the choices saved by the old Low VRAM checkbox.
+            # Low VRAM was a checkbox: the old default True becomes "auto"
             low_vram = settings.get("outside_text_flux_low_vram")
-            if isinstance(low_vram, bool):
+            if low_vram not in ("auto", "on", "off"):
                 settings["outside_text_flux_low_vram"] = (
-                    "on" if low_vram else "off"
+                    "off" if low_vram is False else "auto"
                 )
-            elif low_vram not in ("auto", "on", "off"):
-                settings["outside_text_flux_low_vram"] = "auto"
 
             if "provider_models" not in settings:
                 settings["provider_models"] = DEFAULT_SETTINGS["provider_models"].copy()

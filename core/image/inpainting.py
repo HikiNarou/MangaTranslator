@@ -1642,7 +1642,6 @@ class _CropInpainter:
                     # Unload after the except block, once the traceback no longer
                     # pins the failed pipeline's tensors
                     self.unload_models()
-                    raise_if_cancelled()
 
             raise_if_cancelled()  # An interrupted run returns a half-denoised patch
             if (inference_w, inference_h) != (width, height):
